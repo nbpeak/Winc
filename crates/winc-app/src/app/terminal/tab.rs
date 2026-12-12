@@ -6,6 +6,10 @@
 //! 只占一行（[`ViewRow`]），`scroll` 是往上翻的显示行数。
 
 use std::collections::BTreeMap;
+mod layout;
+mod reading;
+use layout::Layout;
+pub(crate) use reading::{READING_GUTTER, Reading};
 use std::time::Instant;
 
 use winc_i18n::t;
@@ -58,6 +62,7 @@ pub(crate) enum ViewRow {
     Line(u64),
     /// 第几个块（[`TermTab::blocks`] 里的下标）折起来的输出，藏了几行。
     Fold(usize, u64),
+    Output(u64, usize, usize),
 }
 
 impl ViewRow {
@@ -65,6 +70,9 @@ impl ViewRow {
     pub fn line(self, tab: &TermTab) -> u64 {
         match self {
             ViewRow::Line(line) => line,
+            ViewRow::Output(id, from, _) => {
+                tab.output_point(id, from).map_or(tab.history.1, |p| p.line)
+            }
             // 折起的那一段可能开头已经滚出了回滚缓冲：取还在的第一行。
             ViewRow::Fold(block, _) => tab.blocks[block]
                 .output
@@ -87,59 +95,6 @@ struct Fold {
     end: u64,
     /// 块在 [`TermTab::blocks`] 里的下标。
     block: usize,
-}
-
-/// 显示行的排法：[`TermTab::layout`]。
-struct Layout {
-    /// 折起的各段，按位置排好。
-    folds: Vec<Fold>,
-    /// 回滚缓冲第一行的行号（第 0 个显示行）。
-    first: u64,
-    /// 一共有几个显示行。
-    len: u64,
-    /// 看最新输出时网格最后一行的下一个显示行：一般是 `len`，见 [`TermTab::preview_end`]。
-    end: u64,
-}
-
-impl Layout {
-    /// 网格第一行是第几个显示行。
-    fn top(&self, tab: &TermTab) -> u64 {
-        self.end
-            .saturating_sub(tab.grid_rows() as u64 + tab.scroll as u64)
-    }
-
-    fn display_of(&self, line: u64) -> u64 {
-        let line = line.max(self.first);
-        let mut d = line - self.first;
-        for fold in &self.folds {
-            if fold.start >= line {
-                break;
-            }
-            if line < fold.end {
-                d -= line - fold.start;
-                break;
-            }
-            d -= fold.end - fold.start - 1;
-        }
-        d
-    }
-
-    fn row_at(&self, d: u64) -> Option<ViewRow> {
-        if d >= self.len {
-            return None;
-        }
-        let mut line = self.first + d;
-        for fold in &self.folds {
-            if fold.start == line {
-                return Some(ViewRow::Fold(fold.block, fold.end - fold.start));
-            }
-            if fold.start > line {
-                break;
-            }
-            line += fold.end - fold.start - 1;
-        }
-        Some(ViewRow::Line(line))
-    }
 }
 
 /// 终端不能再用的原因。
@@ -175,6 +130,7 @@ pub(crate) struct TermTab {
     pub shell: Option<String>,
     /// 保存最近输出的文件名（见 `App::terminal_outputs_dir`）；不保存时为 `None`。
     pub output: Option<String>,
+    pub reading: Reading,
     /// 启动此终端时连接的 SSH 主机；本机、WSL 和任务终端为 `None`。
     pub(crate) remote_target: Option<winc_backend::Target>,
     /// 标签运行的配置；普通的 shell 标签为 `None`。
@@ -322,6 +278,7 @@ impl TermTab {
     pub fn new(id: u16, size: Size) -> TermTab {
         TermTab {
             id,
+            reading: Reading::default(),
             rows: vec![Line::default(); usize::from(size.rows)],
             cursor: Cursor {
                 visible: true,
@@ -433,6 +390,7 @@ impl TermTab {
         self.keyboard = frame.keyboard;
         self.history = frame.history;
         self.cleared = frame.cleared;
+        self.rebuild_reading();
         if let Some(line) = anchor {
             self.scroll = self
                 .max_scroll()
@@ -740,8 +698,23 @@ impl TermTab {
             }
         };
         for d in from..to {
-            if let Some(ViewRow::Line(line)) = layout.row_at(d) {
-                add(line);
+            match layout.row_at(d) {
+                Some(ViewRow::Line(line)) => add(line),
+                Some(ViewRow::Output(id, from, to)) => {
+                    if let Some(output) = self.reading.lines.get(&id) {
+                        for span in &output.spans {
+                            let start = span.reference.offset as usize;
+                            let end = start
+                                + usize::from(
+                                    span.reference.end.saturating_sub(span.reference.start),
+                                );
+                            if start <= to && end >= from {
+                                add(span.row);
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         // 吸顶的命令行在网格上面：按位置插进去（各段是按行号排好的）。
@@ -830,13 +803,12 @@ impl TermTab {
     fn layout(&self) -> Layout {
         let folds = self.folds();
         let lines = self.history.1 + self.rows.len() as u64 - self.history.0;
-        let hidden: u64 = folds.iter().map(|f| f.end - f.start - 1).sum();
-        let mut layout = Layout {
-            folds,
-            first: self.history.0,
-            len: lines - hidden,
-            end: 0,
+        let projected = if self.modes.has(Modes::ALT_SCREEN) {
+            std::rc::Rc::default()
+        } else {
+            self.reading.projected.clone()
         };
+        let mut layout = Layout::new(self.history.0, lines, folds, projected);
         layout.end = self.preview_end(&layout);
         layout
     }
@@ -1379,17 +1351,31 @@ pub(crate) fn cells_text(line: &Line, start: usize, end: usize) -> String {
     let mut out = String::new();
     let mut col = 0;
     let mut inside = false;
+    let mut hidden = false;
+    let mut run = 0;
     for (c, w) in cells(&line.text) {
         if w == 0 {
-            if inside {
+            if inside && !hidden {
                 out.push(c);
             }
             continue;
         }
         // 宽字符占两格：选区盖到其中一格就算选上（从它的后半格开始选时也要复制它）。
         inside = col + w > start && col < end;
+        while run + 1 < line.runs.len() && usize::from(line.runs[run + 1].start) <= col {
+            run += 1;
+        }
+        hidden = line.output.id != 0
+            && line
+                .runs
+                .get(run)
+                .is_some_and(|run| run.style.attrs.has(Attrs::HIDDEN));
         if inside {
-            out.push(c);
+            if hidden {
+                out.extend(std::iter::repeat_n(' ', w));
+            } else {
+                out.push(c);
+            }
         }
         col += w;
     }

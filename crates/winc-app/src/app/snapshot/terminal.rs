@@ -4,6 +4,7 @@
 mod blocks;
 mod docks;
 mod editor;
+mod enhancements;
 mod find;
 mod groups;
 mod input;

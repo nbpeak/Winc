@@ -73,6 +73,7 @@ pub(super) struct Row {
     pub wrapped: bool,
     /// shell 集成（OSC 133）记在行上的标记。
     pub marks: Marks,
+    pub output: crate::output::OutputRef,
 }
 
 impl Row {
@@ -83,6 +84,7 @@ impl Row {
             extras: Vec::new(),
             wrapped: false,
             marks: Marks::default(),
+            output: crate::output::OutputRef::default(),
         }
     }
 
@@ -93,6 +95,7 @@ impl Row {
         self.extras.clear();
         self.wrapped = false;
         self.marks = Marks::default();
+        self.output = crate::output::OutputRef::default();
     }
 
     /// 第 `col` 格的样式。
@@ -344,6 +347,7 @@ impl Row {
         }
         line.wrapped = self.wrapped;
         line.marks = self.marks;
+        line.output = self.output;
     }
 
     /// 从协议里的一行建出 `cols` 格，放不下的部分丢弃。
@@ -351,6 +355,7 @@ impl Row {
         let mut row = Row::new(cols, Color::Default);
         row.wrapped = line.wrapped;
         row.marks = line.marks;
+        row.output = line.output;
 
         let mut run = 0;
         let mut col = 0;

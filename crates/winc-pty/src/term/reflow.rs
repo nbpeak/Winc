@@ -271,6 +271,7 @@ fn flush(
 
     // 逐格拼起来：去掉换行时留下的占位空格，最后一行去掉行尾的空白（光标停在空白里时留到光标）。
     let mut cells: Vec<(Cell, Option<Extra>)> = Vec::new();
+    let mut outputs = Vec::new();
     let mut cursor_offset = None;
     let last = group.len() - 1;
     for (i, row) in group.iter_mut().enumerate() {
@@ -295,12 +296,22 @@ fn flush(
             let extra = (cell.extra != 0)
                 .then(|| std::mem::take(&mut row.extras[usize::from(cell.extra) - 1]));
             cell.extra = 0;
+            let mut output = row.output;
+            if col < usize::from(output.start) || col >= usize::from(output.end) {
+                output = crate::output::OutputRef::default();
+            } else {
+                output.offset = output
+                    .offset
+                    .saturating_add((col - usize::from(output.start)) as u64);
+            }
+            outputs.push(output);
             cells.push((cell, extra));
         }
         if cursor_col.is_some_and(|c| c >= end) {
             cursor_offset = Some(cells.len());
         }
     }
+    let empty_output = cells.is_empty().then(|| group[0].output);
     group.clear();
 
     let first = items.len();
@@ -341,6 +352,18 @@ fn flush(
             row.extras.push(extra);
             cell.extra = row.extras.len() as u16;
         }
+        let output = outputs[k];
+        if output.id != 0 {
+            if row.output.id == 0 {
+                row.output = crate::output::OutputRef {
+                    start: col as u16,
+                    end: (col + width) as u16,
+                    ..output
+                };
+            } else if row.output.id == output.id {
+                row.output.end = (col + width) as u16;
+            }
+        }
         row.cells[col] = cell;
         if width == 2 {
             row.cells[col + 1] = Cell {
@@ -355,11 +378,21 @@ fn flush(
     if cursor_offset.is_some() && out_cursor.is_none() {
         // 光标在逻辑行的末尾。
         if col >= cols && !pending {
+            let continuation =
+                (row.output.id != 0 && usize::from(row.output.end) == col).then_some(row.output);
             row.wrapped = true;
             items.push(Item::Row(std::mem::replace(
                 &mut row,
                 Row::new(cols, Color::Default),
             )));
+            if let Some(mut output) = continuation {
+                output.offset = output
+                    .offset
+                    .saturating_add(u64::from(output.end.saturating_sub(output.start)));
+                output.start = 0;
+                output.end = 0;
+                row.output = output;
+            }
             col = 0;
         }
         out_cursor = Some((items.len() - first, col.min(cols)));
@@ -373,6 +406,9 @@ fn flush(
 
     if let Some(Item::Row(head)) = items.get_mut(first) {
         head.marks = marks;
+        if let Some(output) = empty_output {
+            head.output = output;
+        }
     }
     if let Some((r, c)) = out_cursor {
         *cursor_at = Some((first + r, c));

@@ -33,6 +33,9 @@ impl App {
             self.request_redraw();
         }
         self.pointer.mouse = (x, y);
+        if self.terminal_filter_mouse_move(x, y) {
+            return;
+        }
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
         // 在语言提示卡片中拖动选择文字：悬停的目标不变，卡片保持显示。

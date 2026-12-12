@@ -316,6 +316,36 @@ fn bash_as_a_plain_shell_reads_bashrc() {
 }
 
 #[test]
+fn bash_with_an_existing_debug_trap_exposes_unidentified_output() {
+    let Some(bash) = find("bash") else { return };
+    let t = Temp::new("bash-trap-output");
+    t.write("home/.bashrc", "PS1='trap$ '\ntrap ':' DEBUG\n");
+    let mut sh = Shell::start(&bash, false, env(&t.home(), &[]), &t.0.join("shell"));
+    sh.client.until_text("trap$");
+    sh.client.send(ToHelper::OutputCredit { tab: 1 });
+    sh.input("printf 'error_untracked\\n'\r");
+    for _ in 0..20 {
+        let message = sh
+            .client
+            .until(|_, message| matches!(message, FromHelper::Output { .. }));
+        let FromHelper::Output { batch, .. } = message else {
+            unreachable!()
+        };
+        sh.client.send(ToHelper::OutputCredit { tab: 1 });
+        if let Some(line) = batch
+            .lines
+            .iter()
+            .find(|line| line.text == "error_untracked")
+        {
+            assert!(!batch.tracked && !line.trusted);
+            assert_eq!(line.command, 0);
+            return;
+        }
+    }
+    panic!("unidentified output was not delivered");
+}
+
+#[test]
 fn fish_reports_blocks() {
     let Some(fish) = find("fish") else {
         eprintln!("没有 fish，跳过");

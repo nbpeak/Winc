@@ -79,6 +79,7 @@ struct Tab {
     input: PendingInput,
     /// 主程序给的额度：可以再发一帧。
     credit: bool,
+    output_credit: bool,
     /// 分几次发来的输入还没收完时，是否收下余下的部分；没有进行中的输入时为 `None`。
     ///
     /// 收到第一段时就按整次输入的大小定下，整次输入一起收下或者一起丢弃。
@@ -391,6 +392,11 @@ impl Helper {
 
     fn handle(&mut self, message: ToHelper) {
         match message {
+            ToHelper::OutputCredit { tab } => {
+                if let Some(tab) = self.tabs.get_mut(&tab) {
+                    tab.output_credit = true;
+                }
+            }
             ToHelper::Spawn {
                 tab,
                 program,
@@ -424,6 +430,12 @@ impl Helper {
                 };
                 let keep = admit(&mut tab.pasting, tab.input.len(), bytes.len(), rest);
                 if keep && tab.pty.is_some() && !tab.eof {
+                    if bytes
+                        .iter()
+                        .any(|byte| *byte >= b' ' || matches!(*byte, b'\r' | b'\n' | 0x08 | 0x7f))
+                    {
+                        tab.term.user_input();
+                    }
                     tab.input.extend(&bytes);
                     tab.process_until = Some(Instant::now() + PROCESS_GRACE);
                     tab.process_due = true;
@@ -606,6 +618,9 @@ impl Helper {
                 term.set_theme(self.theme);
                 term.feed(replay);
                 term.feed(banner);
+                if !banner.is_empty() {
+                    term.trust_output();
+                }
                 if let Some(nonce) = nonce {
                     term.set_nonce(nonce);
                 }
@@ -616,6 +631,7 @@ impl Helper {
                         pty: Some(pty),
                         input: PendingInput::default(),
                         credit: true,
+                        output_credit: true,
                         pasting: None,
                         eof: false,
                         unfed: Vec::new(),
@@ -655,6 +671,7 @@ impl Helper {
                 if tab.banner {
                     tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
                 }
+                tab.term.finish_output();
                 tab.term.process_exited();
                 // shell 退出后，留在后台、还占着这个终端的进程一起挂断。
                 if let Some(pty) = tab.pty.take() {
@@ -728,6 +745,12 @@ impl Helper {
         let mut messages = Vec::new();
 
         for (&id, tab) in &mut self.tabs {
+            if tab.output_credit
+                && let Some(batch) = tab.term.take_output()
+            {
+                tab.output_credit = false;
+                messages.push(FromHelper::Output { tab: id, batch });
+            }
             for event in coalesce(tab.term.take_events()) {
                 messages.push(FromHelper::Event { tab: id, event });
             }

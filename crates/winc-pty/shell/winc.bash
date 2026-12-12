@@ -135,7 +135,9 @@ if [[ -z $_winc_hooked ]]; then
       fi
     fi
     _winc_urlencode "$PWD"
-    builtin printf '\e]7;file://%s%s\a\e]133;A;redraw=last;signed=1\a' "$HOSTNAME" "$_winc_reply"
+    builtin local _winc_commands=0
+    [[ $(builtin trap -p DEBUG) == *'_winc_preexec'* ]] && _winc_commands=1
+    builtin printf '\e]7;file://%s%s\a\e]133;A;redraw=last;signed=1;commands=%s\a' "$HOSTNAME" "$_winc_reply" "$_winc_commands"
     case $PS1 in
       *'\[\e]133;B\a\]'*) ;;
       *) PS1=$PS1'\[\e]133;B\a\]' ;;

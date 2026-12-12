@@ -225,6 +225,10 @@ impl App {
         (dx, dy): (f32, f32),
     ) {
         let (x, y) = origin;
+        let (filter_dx, filter_dy) = if shift { (dy, 0.0) } else { (dx, dy) };
+        if self.terminal_filter_wheel(origin, -filter_dx, -filter_dy) {
+            return;
+        }
         // 滚在不在用的一栏上：把那一栏换进来滚，不改用它。
         if matches!(target, ScrollTarget::Terminal | ScrollTarget::TerminalStrip)
             && let Some(at) =
@@ -285,7 +289,13 @@ impl App {
                 };
                 self.terminal.strip.wheel(delta);
             }
-            ScrollTarget::Terminal => self.terminal_wheel(dy),
+            ScrollTarget::Terminal => {
+                if sx == 0.0 || !self.terminal_output_wheel(sx) {
+                    self.terminal_wheel(dy);
+                } else if sy != 0.0 {
+                    self.terminal_wheel(sy);
+                }
+            }
             ScrollTarget::Markdown => {
                 // 横向滚动落在比正文宽的表格上时滚动该表格，其余按竖直方向滚动预览。
                 let table =

@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -191,6 +191,8 @@ pub struct Line {
     pub wrapped: bool,
     /// shell 集成的标记。
     pub marks: Marks,
+    #[allow(missing_docs)]
+    pub output: crate::output::OutputRef,
 }
 
 impl Line {
@@ -208,7 +210,7 @@ impl Line {
             .sum();
         // 字段顺序与 `Writer::line` 一一对应：4 字节文字长度 + 文字 + 4 字节样式段个数 +
         // 样式段 + 1 字节软换行标记 + 1 字节标记 + 4 字节退出码 + 4 字节块号。
-        4 + self.text.len() + 4 + runs + 1 + 1 + 4 + 4
+        4 + self.text.len() + 4 + runs + 1 + 1 + 4 + 4 + 20
     }
 
     /// 返回这一行的纯文字，去掉行尾的空格（用于测试和复制）。
@@ -516,6 +518,8 @@ impl Theme {
 /// 主程序发给辅助进程的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToHelper {
+    #[allow(missing_docs)]
+    OutputCredit { tab: u16 },
     /// 新建一个终端。
     Spawn {
         /// 标签号，由主程序分配，不复用。
@@ -616,6 +620,11 @@ pub enum ToHelper {
 /// 辅助进程发给主程序的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromHelper {
+    #[allow(missing_docs)]
+    Output {
+        tab: u16,
+        batch: crate::output::OutputBatch,
+    },
     /// 握手，辅助进程启动后的第一条消息。
     Hello {
         /// 魔数，应等于 [`MAGIC`]。

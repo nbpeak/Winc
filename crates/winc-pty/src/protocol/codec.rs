@@ -25,6 +25,8 @@ pub(super) mod kind {
     pub const STOP: u8 = 9;
     /// 保存或删掉最近的输出。
     pub const RECORD: u8 = 10;
+    pub const OUTPUT_CREDIT: u8 = 11;
+    pub const OUTPUT: u8 = 73;
 
     /// 握手，辅助进程启动后的第一条消息。
     pub const HELLO: u8 = 64;
@@ -53,6 +55,10 @@ impl Message for ToHelper {
         let mut w = Writer::begin(out);
 
         match self {
+            ToHelper::OutputCredit { tab } => {
+                w.u8(kind::OUTPUT_CREDIT);
+                w.u16(*tab);
+            }
             ToHelper::Spawn {
                 tab,
                 program,
@@ -152,6 +158,7 @@ impl Message for ToHelper {
         let mut r = Reader::new(data);
 
         let message = match r.u8()? {
+            kind::OUTPUT_CREDIT => ToHelper::OutputCredit { tab: r.u16()? },
             kind::SPAWN => {
                 let tab = r.u16()?;
                 let has_program = r.bool()?;
@@ -237,6 +244,11 @@ impl Message for FromHelper {
         let mut w = Writer::begin(out);
 
         match self {
+            FromHelper::Output { tab, batch } => {
+                w.u8(kind::OUTPUT);
+                w.u16(*tab);
+                w.output(batch);
+            }
             FromHelper::Hello {
                 magic,
                 version,
@@ -339,6 +351,10 @@ impl Message for FromHelper {
         let mut r = Reader::new(data);
 
         let message = match r.u8()? {
+            kind::OUTPUT => FromHelper::Output {
+                tab: r.u16()?,
+                batch: r.output()?,
+            },
             kind::HELLO => FromHelper::Hello {
                 magic: *r.take(8)?.first_chunk().ok_or(DecodeError("魔数不完整"))?,
                 version: r.u32()?,

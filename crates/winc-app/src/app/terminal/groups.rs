@@ -824,7 +824,10 @@ impl App {
             self.scroll.bars.exchange(&mut tab.scrollbars, &area);
         }
         for dock in Dock::ALL {
-            if self.has_aux_tabs_in(dock) && self.terminal.dock(dock).open {
+            if (self.has_aux_tabs_in(dock)
+                || dock == Dock::Primary && !self.terminal_filters.panes.is_empty())
+                && self.terminal.dock(dock).open
+            {
                 self.ensure_terminal_dock_group(dock);
             }
         }

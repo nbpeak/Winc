@@ -11,7 +11,10 @@ mod blocks;
 mod cursor;
 mod docks;
 mod editor;
+pub(crate) mod filter;
 mod find;
+mod tools;
+pub(crate) use tools::Tool;
 pub(crate) mod groups;
 mod helper;
 mod keys;
@@ -60,7 +63,7 @@ pub(crate) use link::TermLink;
 pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) use tab::Point;
-pub(crate) use tab::{SETTLE, TabEnd, TabMark, TermSplit, TermTab, ViewRow};
+pub(crate) use tab::{READING_GUTTER, SETTLE, TabEnd, TabMark, TermSplit, TermTab, ViewRow};
 #[cfg(all(test, unix))]
 pub(crate) use tab::{Selection, Unit};
 
@@ -157,6 +160,9 @@ pub(crate) enum HeaderHit {
     Run(run::RunButton),
     /// 查找条的一部分。
     Find(FindPart),
+    Tool(tools::Tool),
+    FilterTab(u64),
+    FilterClose(u64),
 }
 
 /// 面板出现、收起、换位置的动画（见 [`App::dock_shown`]）。
@@ -327,6 +333,7 @@ impl TerminalPanel {
             FromHelper::Hello { .. } | FromHelper::History { .. } | FromHelper::Failed { .. } => {
                 true
             }
+            FromHelper::Output { .. } => true,
             FromHelper::Frame { tab, .. } | FromHelper::Blocks { tab, .. } => shows(*tab),
             FromHelper::Event {
                 tab,
@@ -961,7 +968,10 @@ impl App {
         if gone {
             self.tidy_terminal_groups();
         }
-        if last && self.focus.in_terminal() {
+        if last && !self.terminal_filters.panes.is_empty() {
+            self.terminal_filters.active = self.terminal_filters.panes.last().map(|pane| pane.id);
+            self.focus = Focus::TerminalResults;
+        } else if last && self.focus.in_terminal() {
             self.focus = Focus::Editor;
         }
         self.terminal_activated();
@@ -996,6 +1006,7 @@ impl App {
 
     /// 切到第 `index` 个标签。
     pub(super) fn activate_terminal_tab(&mut self, index: usize) {
+        self.terminal_filters.active = None;
         if index < self.terminal.tabs.len() {
             if index != self.terminal.active {
                 self.blur_terminal_tab();

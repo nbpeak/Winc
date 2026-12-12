@@ -103,6 +103,45 @@ impl<'a> Writer<'a> {
         self.u8(line.marks.flags);
         self.i32(line.marks.exit);
         self.u32(line.marks.block);
+        self.u64(line.output.id);
+        self.u64(line.output.offset);
+        self.u16(line.output.start);
+        self.u16(line.output.end);
+    }
+
+    pub(super) fn output(&mut self, batch: &crate::output::OutputBatch) {
+        self.u64(batch.first);
+        self.u64(batch.sequence);
+        self.bool(batch.limited);
+        self.bool(batch.interactive);
+        self.bool(batch.gap);
+        self.bool(batch.tracked);
+        for ids in [&batch.removed, &batch.withdrawn] {
+            self.u32(ids.len() as u32);
+            for id in ids {
+                self.u64(*id);
+            }
+        }
+        self.u32(batch.lines.len() as u32);
+        for line in &batch.lines {
+            self.u64(line.id);
+            self.u64(line.command);
+            self.u64(line.number);
+            self.u64(line.revision);
+            self.bytes(line.title.as_bytes());
+            self.bytes(line.text.as_bytes());
+            self.bool(line.complete);
+            self.bool(line.trusted);
+            self.bool(line.truncated);
+            self.u32(line.spans.len() as u32);
+            for span in &line.spans {
+                self.u64(span.row);
+                self.u64(span.reference.id);
+                self.u64(span.reference.offset);
+                self.u16(span.reference.start);
+                self.u16(span.reference.end);
+            }
+        }
     }
 
     fn option_u64(&mut self, v: Option<u64>) {
@@ -405,6 +444,49 @@ impl<'a> Reader<'a> {
                 exit: self.i32()?,
                 block: self.u32()?,
             },
+            output: crate::output::OutputRef {
+                id: self.u64()?,
+                offset: self.u64()?,
+                start: self.u16()?,
+                end: self.u16()?,
+            },
+        })
+    }
+
+    pub(super) fn output(&mut self) -> Result<crate::output::OutputBatch, DecodeError> {
+        Ok(crate::output::OutputBatch {
+            first: self.u64()?,
+            sequence: self.u64()?,
+            limited: self.bool()?,
+            interactive: self.bool()?,
+            gap: self.bool()?,
+            tracked: self.bool()?,
+            removed: self.list(|r| r.u64())?,
+            withdrawn: self.list(|r| r.u64())?,
+            lines: self.list(|r| {
+                Ok(crate::output::OutputLine {
+                    id: r.u64()?,
+                    command: r.u64()?,
+                    number: r.u64()?,
+                    revision: r.u64()?,
+                    title: r.string()?,
+                    text: r.string()?,
+                    complete: r.bool()?,
+                    trusted: r.bool()?,
+                    truncated: r.bool()?,
+                    spans: r.list(|r| {
+                        Ok(crate::output::OutputSpan {
+                            row: r.u64()?,
+                            reference: crate::output::OutputRef {
+                                id: r.u64()?,
+                                offset: r.u64()?,
+                                start: r.u16()?,
+                                end: r.u16()?,
+                            },
+                        })
+                    })?,
+                })
+            })?,
         })
     }
 

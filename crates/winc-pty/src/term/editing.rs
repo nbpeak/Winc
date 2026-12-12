@@ -5,7 +5,7 @@ use super::*;
 
 impl Emulator {
     /// 在光标处写入一个字符，处理组合字符、宽字符、插入模式和延迟换行。
-    pub(super) fn write_char(&mut self, c: char) {
+    pub(super) fn write_char_grid(&mut self, c: char) {
         // 最常见的情形：可打印 ASCII、不在行尾、没有插入模式和制图字符集，直接写一格。
         if (' '..='~').contains(&c) && !self.insert && !self.charsets[usize::from(self.shift_out)] {
             let cols = self.cols;
@@ -383,6 +383,7 @@ impl Emulator {
 
     /// 清空回滚缓冲和屏幕，光标所在行移到第一行（⌘K）。
     pub(super) fn clear_all(&mut self) {
+        self.capture_output();
         // 备用屏由全屏程序自行绘制，只清空回滚缓冲。
         if !self.alt {
             let cursor = self.cursor();
@@ -391,6 +392,12 @@ impl Emulator {
             let start = (self.prompt_row())
                 .filter(|&row| row <= cursor.row)
                 .unwrap_or(cursor.row);
+            let retained = self.primary.rows[start..=cursor.row]
+                .iter()
+                .map(|row| row.output.id)
+                .filter(|id| *id != 0)
+                .collect();
+            self.output.clear(&retained);
             let (cols, rows) = (self.cols, self.rows);
             let screen = &mut self.primary;
             let kept: Vec<Row> = screen.rows.drain(start..=cursor.row).collect();

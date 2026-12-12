@@ -12,10 +12,12 @@ fn terminal_prompt_remains_visible_through_window_resize() {
         tab.view()
             .into_iter()
             .filter_map(|row| match row {
-                ViewRow::Line(line) => tab.line(line),
+                ViewRow::Line(line) => tab.line(line).map(|line| line.text.trim().to_owned()),
+                ViewRow::Output(id, from, to) => {
+                    Some(tab.output_line(id, from, to).text.trim().to_owned())
+                }
                 ViewRow::Fold(..) => None,
             })
-            .map(|line| line.text.trim().to_owned())
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
     };

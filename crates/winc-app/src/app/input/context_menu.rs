@@ -647,6 +647,7 @@ pub enum MenuCommand {
     TerminalFind,
     /// 终端：清屏和回滚缓冲。
     TerminalClear,
+    TerminalWrap,
     /// 终端：最大化面板（最大化时打勾）。
     TerminalMaximize,
     NewTerminal,
@@ -931,6 +932,7 @@ impl MenuCommand {
             MenuCommand::MarkdownLineNumbers => t!("menu-markdown-line-numbers"),
             MenuCommand::TerminalFind => t!("cmd-find"),
             MenuCommand::TerminalClear => t!("menu-terminal-clear"),
+            MenuCommand::TerminalWrap => t!("terminal-tool-wrap"),
             MenuCommand::TerminalMaximize => t!("menu-terminal-maximize"),
             MenuCommand::NewTerminal => t!("cmd-new-terminal"),
             MenuCommand::NewUntitled => t!("cmd-new-file"),

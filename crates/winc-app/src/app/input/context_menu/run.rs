@@ -767,7 +767,7 @@ impl App {
     }
 
     /// 菜单目标编号优先于当前焦点，包括其他栏和拆分出的终端。
-    pub(super) fn activate_terminal_menu_target(&mut self, id: u16) -> Option<usize> {
+    pub(in crate::app) fn activate_terminal_menu_target(&mut self, id: u16) -> Option<usize> {
         let group = self.terminal.group_of(id)?;
         self.focus_terminal_group(group);
         let index = self
@@ -798,6 +798,7 @@ impl App {
             MenuCommand::SelectAll => self.terminal_select_all(),
             MenuCommand::TerminalFind => self.open_terminal_find(),
             MenuCommand::TerminalClear => self.clear_terminal(),
+            MenuCommand::TerminalWrap => self.press_terminal_tool(crate::app::terminal::Tool::Wrap),
             MenuCommand::TerminalMaximize => self.toggle_terminal_maximized(),
             MenuCommand::NewTerminal => self.new_terminal_tab(),
             MenuCommand::SplitTerminal => self.split_terminal(),

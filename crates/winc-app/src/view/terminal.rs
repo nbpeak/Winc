@@ -6,10 +6,13 @@
 //! 被后一段的底色遮住；对比度不够时按 `terminal.minimumContrast` 调整文字的颜色，以颜色拼接图形的字
 //! 符（制表符、方块元素、Powerline 分隔符）除外。
 
+mod filter;
 mod grid;
 mod list;
 mod powerline;
+mod reading;
 mod tabs;
+mod tools;
 
 use grid::*;
 
@@ -263,6 +266,10 @@ fn draw_editor_rename(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_group(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.note_terminal_tabs();
     draw_header(app, frame, card);
+    if app.terminal_filter_shown() {
+        filter::draw(app, frame);
+        return;
+    }
     let opacity = app
         .terminal
         .strip
@@ -350,6 +357,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         .jump
         .and_then(|id| tab.blocks.iter().find(|b| b.id == id));
     let mut cursor_y = None;
+    let mut cursor_x = None;
     // 色带和文字裁到内容区域：滚动时最上面和最下面的行只露出一部分。
     let view = app.terminal_view();
     let band_clip = Rect::new(card.x, view.y, card.w, view.h);
@@ -363,6 +371,26 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         let row = Rect::new(grid.x, y, grid.w, lh);
         draw_band(app, frame, tab, view_row, row, band_clip);
         let number = match view_row {
+            ViewRow::Output(id, from, to) => {
+                reading::draw_output(app, frame, tab, &colors, id, from, to, row, view, focused);
+                if let Some(col) = tab.output_cursor(id, from, to) {
+                    let offset = if tab.reading.wrap {
+                        0
+                    } else {
+                        tab.reading.horizontal
+                    };
+                    let x = grid.x
+                        + crate::app::terminal::READING_GUTTER as f32 * cell
+                        + (col as f32 - offset as f32) * cell;
+                    if x >= grid.x + crate::app::terminal::READING_GUTTER as f32 * cell
+                        && x < grid.right()
+                    {
+                        cursor_x = Some(x);
+                        cursor_y = Some(y);
+                    }
+                }
+                continue;
+            }
             ViewRow::Line(number) => number,
             ViewRow::Fold(block, hidden) => {
                 draw_fold(app, frame, row, (block, hidden), view);
@@ -372,7 +400,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         if number == tab.history.1 + u64::from(tab.cursor.row) {
             cursor_y = Some(y);
         }
-        let Some(line) = tab.line(number) else {
+        let Some(line) = tab.reading_line(number) else {
             continue;
         };
         // ⌘↑ ⌘↓ 跳到的命令行、选区和查找的匹配：绘制在样式的底色之上、字的下面。
@@ -412,7 +440,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
+        draw_line(app, frame, &colors, &line, row, baseline, &marks, view);
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -431,7 +459,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         if let Some(block) = tab.block_at(number).map(|i| &tab.blocks[i])
             && block.command == number
         {
-            draw_outcome(app, frame, block, line, row, view);
+            draw_outcome(app, frame, block, &line, row, view);
         }
     }
     if let Some(block) = tab.sticky() {
@@ -463,7 +491,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     let Some(line) = tab.rows.get(usize::from(cursor.row)) else {
         return;
     };
-    let x = grid.x + f32::from(cursor.col) * cell;
+    let x = cursor_x.unwrap_or(grid.x + f32::from(cursor.col) * cell);
     let at = Rect::new(
         x,
         y,
@@ -508,6 +536,7 @@ fn draw_band(app: &App, frame: &mut Frame<'_>, tab: &TermTab, row: ViewRow, at: 
     let index = match row {
         ViewRow::Fold(block, _) => Some(block),
         ViewRow::Line(line) => tab.block_at(line),
+        ViewRow::Output(..) => tab.block_at(row.line(tab)),
     };
     let Some(block) = index.map(|i| &tab.blocks[i]) else {
         return;
@@ -519,6 +548,7 @@ fn draw_band(app: &App, frame: &mut Frame<'_>, tab: &TermTab, row: ViewRow, at: 
     let last = match row {
         ViewRow::Fold(..) => true,
         ViewRow::Line(line) => line + 1 == tab.block_end(block),
+        ViewRow::Output(..) => false,
     };
     let top = if line == block.prompt { 2.0 } else { 0.0 };
     let bottom = if last { 2.0 } else { 0.0 };
@@ -757,16 +787,14 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let reopen =
         (reopen_shown || fold_shown).then(|| Rect::new(tools_x - slot, button_y, BUTTON, BUTTON));
     let tools_x = reopen.map_or(tools_x, |r| r.x);
+    let tool_space = if aux { 0.0 } else { slot * 5.0 };
     let run = match actions && !aux {
-        true => run_buttons(app, frame, left, tools_x - TAB_GAP, button_y),
+        true => run_buttons(app, frame, left + tool_space, tools_x - TAB_GAP, button_y),
         false => None,
     };
     // 标签和「+」放得下的宽度。
-    let rest = if vertical {
-        tools_x
-    } else {
-        run.map_or(tools_x, |[menu, ..]| menu.x)
-    } - TAB_GAP;
+    let action_left = run.map_or(tools_x, |[menu, ..]| menu.x) - tool_space;
+    let rest = action_left - TAB_GAP;
     let room = rest - left;
     let room = if vertical || aux {
         room
@@ -777,6 +805,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
     let area = Rect::new(left, header.y, room.max(0.0), header.h).intersect(header);
     let (new_x, mut hits) = tabs::draw_header_tabs(app, frame, area, y);
+    if !aux {
+        tools::draw_tools(app, frame, action_left, button_y, header, &mut hits);
+    }
     if !vertical && !aux {
         let new = Rect::new(new_x, button_y, BUTTON, BUTTON);
         if app.pointer.hover == Hover::TerminalHeader(HeaderHit::New) {
@@ -882,7 +913,7 @@ const RUN_NAME_MAX: f32 = 104.0;
 pub(super) const RUN_NAME_CHROME: f32 = 28.0;
 
 /// 留给标签和「+」的最小宽度（逻辑像素），约容纳两个标签；放不下配置名时只保留下拉箭头。
-const RUN_TABS_MIN: f32 = 240.0;
+const RUN_TABS_MIN: f32 = 96.0;
 
 /// 返回配置名按钮的宽度：`name` 是名字的宽度，`room` 是标签栏可用的总宽度。
 ///
@@ -1044,7 +1075,9 @@ fn draw_terminal_tab(
             .map(|caret| caret.intersect(clip))
             .filter(|caret| caret.w > 0.0 && caret.h > 0.0);
     }
-    let active = i == app.terminal.active && !app.aux_tab_shown_in_group(app.terminal.group_at);
+    let active = i == app.terminal.active
+        && !app.aux_tab_shown_in_group(app.terminal.group_at)
+        && !app.terminal_filter_shown();
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if j == i);
     // 字色和编辑区的标签一样：正在看的用正文色，不管焦点在不在面板上。
     let color = match (active, tab.ended.is_some()) {

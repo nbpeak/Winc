@@ -8,6 +8,9 @@ use crate::app::terminal::Dock;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        if self.terminal_filter_mouse_down(button) {
+            return;
+        }
         self.mouse_pressed(button);
         self.settle_tree();
     }
@@ -552,7 +555,27 @@ impl App {
                 if !matches!(hit, HeaderHit::Bottom(_)) {
                     self.focus = Focus::Terminal;
                 }
+                if matches!(
+                    hit,
+                    HeaderHit::Tab(_) | HeaderHit::Pane(..) | HeaderHit::New
+                ) {
+                    self.terminal_filters.active = None;
+                }
                 match hit {
+                    HeaderHit::FilterTab(id) => {
+                        self.terminal_filters.active = Some(id);
+                        self.focus = Focus::TerminalResults;
+                        self.request_redraw();
+                    }
+                    HeaderHit::FilterClose(id) => {
+                        let active = self.terminal_filters.active;
+                        self.terminal_filters.active = Some(id);
+                        self.close_terminal_filter();
+                        self.terminal_filters.active = active.filter(|old| *old != id);
+                        if self.terminal_filter_shown() {
+                            self.focus = Focus::TerminalResults;
+                        }
+                    }
                     HeaderHit::Bottom(hit) => self.press_bottom(hit),
                     HeaderHit::AuxTab(tab) => {
                         self.show_aux_tab(tab);
@@ -596,6 +619,7 @@ impl App {
                     HeaderHit::Split => self.split_terminal(),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
+                    HeaderHit::Tool(tool) => self.press_terminal_tool(tool),
                     HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
             }

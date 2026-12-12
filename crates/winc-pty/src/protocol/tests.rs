@@ -28,6 +28,12 @@ fn sample_line() -> Line {
             exit: -2,
             block: 70_000,
         },
+        output: crate::output::OutputRef {
+            id: 1234,
+            offset: 50,
+            start: 1,
+            end: 6,
+        },
     }
 }
 
@@ -278,6 +284,44 @@ fn round_trip<M: Message + PartialEq + std::fmt::Debug>(messages: &[M]) {
         decoded.push(message);
     }
     assert_eq!(&decoded, messages);
+}
+
+#[test]
+fn output_batches_round_trip() {
+    round_trip(&[ToHelper::OutputCredit { tab: 5 }]);
+    round_trip(&[FromHelper::Output {
+        tab: 5,
+        batch: crate::output::OutputBatch {
+            first: 8,
+            sequence: 12,
+            lines: vec![crate::output::OutputLine {
+                id: 9,
+                command: 2,
+                number: 3,
+                revision: 7,
+                title: "printf 中文".into(),
+                text: "错误".into(),
+                complete: false,
+                trusted: true,
+                truncated: false,
+                spans: vec![crate::output::OutputSpan {
+                    row: 12,
+                    reference: crate::output::OutputRef {
+                        id: 9,
+                        offset: 0,
+                        start: 0,
+                        end: 4,
+                    },
+                }],
+            }],
+            removed: vec![8],
+            withdrawn: vec![10],
+            limited: true,
+            interactive: false,
+            gap: true,
+            tracked: true,
+        },
+    }]);
 }
 
 #[test]

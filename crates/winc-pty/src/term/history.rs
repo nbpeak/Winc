@@ -33,6 +33,13 @@ impl History {
         (self.start, self.start + self.lines.len() as u64)
     }
 
+    pub fn output_refs(&self) -> impl Iterator<Item = (u64, crate::output::OutputRef)> + '_ {
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| (self.start + i as u64, line.output))
+    }
+
     /// 在末尾追加一行，超过上限时丢弃最旧的行。
     pub fn push(&mut self, line: Line) {
         if self.limit == 0 {

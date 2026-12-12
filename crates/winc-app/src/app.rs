@@ -478,6 +478,7 @@ pub enum Focus {
     Terminal,
     /// 终端的查找条。
     TerminalFind,
+    TerminalResults,
     /// 终端标签上的重命名输入框。
     TerminalRename,
     /// 快速打开的输入框（⌘P）。
@@ -805,6 +806,7 @@ pub struct App {
     pub(crate) lsp: lsp::Manager,
     /// 终端面板（终端模块）。
     pub(crate) terminal: terminal::TerminalPanel,
+    pub(crate) terminal_filters: terminal::filter::Filters,
     /// 当前目录的运行配置。
     pub(crate) run: terminal::run::RunConfigs,
     /// 当前生效的配置。

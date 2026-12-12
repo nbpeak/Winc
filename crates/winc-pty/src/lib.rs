@@ -7,6 +7,8 @@
 //! - [`input`]、[`client`]：编码按键与粘贴，启动辅助进程并收发消息。
 
 mod host;
+#[allow(missing_docs)]
+pub mod output;
 pub mod protocol;
 pub mod scripts;
 pub mod term;

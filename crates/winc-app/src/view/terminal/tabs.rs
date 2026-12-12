@@ -14,9 +14,30 @@ pub(super) fn draw_header_tabs(
     if app.aux_tab_shown_in_group(app.terminal.group_at) || app.terminal_tab_list().is_some() {
         return (area.x, hits);
     }
-    let (x, more) = draw_horizontal(app, frame, area, y);
+    let filters = app.terminal_filters_here() && !app.terminal_filters.panes.is_empty();
+    let result_width = if filters {
+        (area.w * 0.5).min(app.terminal_filters.panes.len() as f32 * 160.0)
+    } else {
+        0.0
+    };
+    let terminal_area = Rect::new(
+        area.x,
+        area.y,
+        (area.w - result_width - if filters { TAB_GAP } else { 0.0 }).max(0.0),
+        area.h,
+    );
+    let (x, more) = draw_horizontal(app, frame, terminal_area, y);
     hits.extend(more);
-    (x, hits)
+    if filters {
+        let results = Rect::new(x.min(area.right() - result_width), y, result_width, TAB_H);
+        hits.extend(draw_filter_tabs(app, frame, results));
+        (results.right() + TAB_GAP, hits)
+    } else {
+        if app.terminal_filters_here() {
+            app.terminal_filters.strip = Rect::default();
+        }
+        (x, hits)
+    }
 }
 
 /// 面板里有辅助标签时，在最左边依次绘制：大纲，「搜索」标签列出查找结果，其余以放进来的
@@ -77,6 +98,56 @@ pub(super) fn aux_label(tab: AuxTab) -> &'static str {
         AuxTab::Result(None) => winc_i18n::t!("workspace-search-dock-tab"),
         AuxTab::Result(Some(kind)) => kind.title(),
     }
+}
+
+fn draw_filter_tabs(app: &mut App, frame: &mut Frame<'_>, area: Rect) -> Vec<(Rect, HeaderHit)> {
+    app.terminal_filters.strip = area;
+    let widths: Vec<_> = app
+        .terminal_filters
+        .panes
+        .iter()
+        .map(|pane| {
+            let label = t!("terminal-filter-tab", keyword = pane.keyword.as_str());
+            (frame.measure(Font::ui(app.fonts.ui), &label) + 36.0)
+                .clamp(72.0, 160.0)
+                .min(area.w)
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + TAB_GAP * widths.len().saturating_sub(1) as f32;
+    app.terminal_filters.strip_scroll = app
+        .terminal_filters
+        .strip_scroll
+        .min((total - area.w).max(0.0));
+    let mut x = area.x - app.terminal_filters.strip_scroll;
+    let mut hits = Vec::new();
+    for (pane, width) in app.terminal_filters.panes.iter().zip(widths) {
+        let rect = Rect::new(x, area.y, width, TAB_H);
+        let clip = rect.intersect(area);
+        let active = app.terminal_filters.active == Some(pane.id);
+        let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::FilterTab(id) | HeaderHit::FilterClose(id)) if id == pane.id);
+        let label = t!("terminal-filter-tab", keyword = pane.keyword.as_str());
+        draw_tab(
+            app,
+            frame,
+            rect,
+            clip,
+            &label,
+            (active, hovered),
+            app.palette.text_muted,
+        );
+        let close = workspace::top_bar::tab_close(rect);
+        workspace::top_bar::draw_tab_close(
+            frame,
+            &app.palette,
+            close,
+            app.pointer.hover == Hover::TerminalHeader(HeaderHit::FilterClose(pane.id)),
+            clip,
+        );
+        hits.push((close.intersect(clip), HeaderHit::FilterClose(pane.id)));
+        hits.push((clip, HeaderHit::FilterTab(pane.id)));
+        x = rect.right() + TAB_GAP;
+    }
+    hits
 }
 
 fn draw_horizontal(

@@ -11,6 +11,53 @@ use crate::layout::with_key;
 /// 返回终端面板标题行上 `hit` 处的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
     match hit {
+        HeaderHit::FilterTab(id) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            let pane = app
+                .terminal_filters
+                .panes
+                .iter()
+                .find(|pane| pane.id == id)?;
+            Some((
+                rect,
+                t!(
+                    "terminal-filter-title",
+                    source = pane.title.as_str(),
+                    keyword = pane.keyword.as_str()
+                ),
+            ))
+        }
+        HeaderHit::FilterClose(_) => None,
+        HeaderHit::Tool(tool) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            let label =
+                if tool == crate::app::terminal::Tool::Filter && !app.terminal_tool_enabled(tool) {
+                    t!("terminal-filter-selection")
+                } else if tool == crate::app::terminal::Tool::Wrap {
+                    app.terminal
+                        .tab()
+                        .and_then(|tab| {
+                            if tab.reading.sequence > 0
+                                && !tab.reading.tracked
+                                && !tab.modes.has(winc_pty::protocol::Modes::ALT_SCREEN)
+                            {
+                                Some(t!("terminal-output-unknown"))
+                            } else if tab.modes.has(winc_pty::protocol::Modes::ALT_SCREEN)
+                                || tab.reading.interactive
+                            {
+                                Some(t!("terminal-output-interactive"))
+                            } else if tab.reading.limited {
+                                Some(t!("terminal-output-limited"))
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| tool.label())
+                } else {
+                    tool.label()
+                };
+            Some((rect, label.to_owned()))
+        }
         HeaderHit::Bottom(hit) => {
             use crate::app::workspace::bottom::Hit;
             let rect = app

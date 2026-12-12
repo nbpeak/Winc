@@ -151,6 +151,14 @@ impl App {
     ///
     /// 轨道是内容区域加右边的留白；内容按显示行算，最新的一屏在最下面。
     pub(crate) fn terminal_scrollbar(&self) -> Option<(Rect, f32, f32)> {
+        if self.terminal_filter_shown() {
+            return self
+                .terminal_filters
+                .panes
+                .iter()
+                .find(|pane| Some(pane.id) == self.terminal_filters.active)
+                .map(super::filter::FilterTab::scrollbar);
+        }
         let tab = self.terminal.tab()?;
         let lh = self.fonts.terminal_line_height;
         let card = self.terminal_content_card();
@@ -171,6 +179,13 @@ impl App {
         };
         let max = content - track.h;
         let top = crate::layout::scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+        if self.terminal_filter_shown() {
+            if let Some(pane) = self.terminal_filters.active_mut() {
+                pane.set_scroll((top / super::filter::FILTER_ROW).round().max(0.0) as usize);
+            }
+            self.request_redraw();
+            return;
+        }
         let lh = self.fonts.terminal_line_height;
         if let Some(tab) = self.terminal.tab_mut() {
             tab.set_scroll_position(f64::from((max - top) / lh));

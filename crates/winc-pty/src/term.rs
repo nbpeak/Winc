@@ -9,6 +9,7 @@ mod blocks;
 mod control;
 mod editing;
 mod history;
+mod output;
 mod perform;
 mod record;
 mod reflow;
@@ -248,6 +249,61 @@ impl Terminal {
     /// 上一帧以来的变化；什么都没变时返回 `None`。
     pub fn take_frame(&mut self) -> Option<Frame> {
         self.emu.take_frame()
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_output(&mut self) -> Option<crate::output::OutputBatch> {
+        self.emu.capture_output();
+        let base = self.emu.history.range().1;
+        let mut positions =
+            std::collections::BTreeMap::<u64, Vec<crate::output::OutputSpan>>::new();
+        for (row, reference) in self
+            .emu
+            .history
+            .output_refs()
+            .chain(
+                self.emu
+                    .primary
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| (base + i as u64, row.output)),
+            )
+            .filter(|(_, reference)| reference.id != 0)
+        {
+            positions
+                .entry(reference.id)
+                .or_default()
+                .push(crate::output::OutputSpan { row, reference });
+        }
+        self.emu.output.take(&positions)
+    }
+
+    #[allow(missing_docs)]
+    pub fn user_input(&mut self) {
+        if self.emu.alt {
+            return;
+        }
+        self.emu.capture_output();
+        let row = self.emu.cursor().row;
+        let id = self.emu.primary.rows[row].output.id;
+        if self.emu.output.suspend(std::iter::once(id)) {
+            self.emu.primary.rows[row].output = crate::output::OutputRef::default();
+            self.emu.damage.row(row);
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn trust_output(&mut self) {
+        self.emu.output.trust();
+        self.emu.controlled_output = true;
+    }
+
+    #[allow(missing_docs)]
+    pub fn finish_output(&mut self) {
+        self.emu.capture_output();
+        self.emu.output.finish();
+        self.emu.controlled_output = false;
     }
 
     /// 命令块（shell 集成）；与上次取出时相同则返回 `None`。
@@ -530,6 +586,8 @@ struct Emulator {
     /// 待写回伪终端的字节，即对查询的回答。
     responses: Vec<u8>,
     /// 从行上的标记切出的命令块。
+    output: crate::output::Output,
+    controlled_output: bool,
     blocks: Blocks,
     /// shell 集成脚本附带的随机数（OSC 133 `C` 的 `nonce=`）；为 `None` 时不记录命令行。
     nonce: Option<String>,
@@ -583,6 +641,8 @@ impl Emulator {
             sent: None,
             events: Vec::new(),
             responses: Vec::new(),
+            output: crate::output::Output::new(scrollback.saturating_add(rows)),
+            controlled_output: false,
             blocks: Blocks::default(),
             nonce: None,
             signed_end: false,

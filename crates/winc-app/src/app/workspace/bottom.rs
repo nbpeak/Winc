@@ -104,7 +104,9 @@ impl App {
         match page {
             Page::Terminal => {
                 self.terminal_enabled()
-                    && (self.terminal.dock_has_tabs(Dock::Primary) || self.terminal.error.is_some())
+                    && (self.terminal.dock_has_tabs(Dock::Primary)
+                        || self.terminal.error.is_some()
+                        || !self.terminal_filters.panes.is_empty())
             }
             _ => self.bottom_pages().contains(&page),
         }
@@ -112,9 +114,10 @@ impl App {
 
     pub(crate) fn focus_in_bottom(&self) -> bool {
         match self.focus {
-            Focus::Terminal | Focus::TerminalFind | Focus::TerminalRename => {
-                !self.terminal_in_editor()
-            }
+            Focus::Terminal
+            | Focus::TerminalFind
+            | Focus::TerminalRename
+            | Focus::TerminalResults => !self.terminal_in_editor(),
             Focus::ExtractOutput => true,
             Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch => self.git.panel.docked,
             Focus::Outline => self.outline_docked() && !self.aux_tab_right(AuxTab::Outline),
@@ -160,7 +163,13 @@ impl App {
         self.set_dock_open(Dock::Primary, true);
         if focus {
             match page {
-                Page::Terminal => self.focus = Focus::Terminal,
+                Page::Terminal => {
+                    self.focus = if self.terminal_filter_shown() {
+                        Focus::TerminalResults
+                    } else {
+                        Focus::Terminal
+                    }
+                }
                 Page::Git => self.focus = Focus::GitPanel,
                 Page::Aux(AuxTab::Outline) => self.focus = Focus::Outline,
                 Page::Aux(AuxTab::Result(_)) => self.focus = Focus::SearchDock,

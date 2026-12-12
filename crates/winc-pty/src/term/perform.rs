@@ -104,6 +104,7 @@ impl Perform for Emulator {
             }
             0x09 => self.tab(1),
             0x0a..=0x0c => {
+                self.output_newline();
                 self.linefeed();
                 if self.modes.has(Modes::NEWLINE) {
                     let row = self.cursor().row;
@@ -127,6 +128,47 @@ impl Perform for Emulator {
         }
         let args = Args::new(params);
         let cursor = self.cursor();
+        if !self.alt
+            && intermediates.is_empty()
+            && matches!(
+                action,
+                'A' | 'B'
+                    | 'C'
+                    | 'a'
+                    | 'D'
+                    | 'G'
+                    | '`'
+                    | 'I'
+                    | 'Z'
+                    | 'e'
+                    | 'E'
+                    | 'F'
+                    | 'H'
+                    | 'f'
+                    | 'd'
+                    | 'L'
+                    | 'M'
+                    | 'S'
+                    | 'T'
+                    | '@'
+                    | 'P'
+                    | 'r'
+                    | 'u'
+            )
+        {
+            self.suspend_output();
+        }
+        // Queries use the physical grid too, even when they do not move the cursor.
+        if !self.alt && matches!(intermediates, [] | [b'?']) && action == 'n' && args.get(0, 0) == 6
+        {
+            self.suspend_output();
+        }
+        if !self.alt && matches!(action, 'J' | 'K' | 'X') {
+            self.capture_output();
+            if action == 'J' {
+                self.output.newline();
+            }
+        }
 
         match (intermediates, action) {
             ([], '@') => {
@@ -301,11 +343,21 @@ impl Perform for Emulator {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         self.cluster = super::width::Cluster::None;
+        if !self.alt
+            && ((intermediates.is_empty() && matches!(byte, b'8' | b'M'))
+                || intermediates == b"#" && byte == b'8')
+        {
+            self.suspend_output();
+        }
         match (intermediates, byte) {
             ([], b'7') => self.save_cursor(),
             ([], b'8') => self.restore_cursor(),
-            ([], b'D') => self.linefeed(),
+            ([], b'D') => {
+                self.output_newline();
+                self.linefeed();
+            }
             ([], b'E') => {
+                self.output_newline();
                 self.linefeed();
                 let row = self.cursor().row;
                 self.set_cursor(row, 0);
@@ -526,6 +578,9 @@ impl Emulator {
     }
 
     fn set_ansi_mode(&mut self, mode: u16, on: bool) {
+        if !self.alt && mode == 4 && on {
+            self.suspend_output();
+        }
         match mode {
             4 => self.insert = on,
             20 => self.modes.set(Modes::NEWLINE, on),
@@ -534,6 +589,14 @@ impl Emulator {
     }
 
     fn set_private_mode(&mut self, mode: u16, on: bool) {
+        if !self.alt
+            && (mode == 6
+                || mode == 7 && !on
+                || mode == 1048 && !on
+                || matches!(mode, 9 | 1000 | 1002 | 1003) && on)
+        {
+            self.suspend_output();
+        }
         match mode {
             1 => self.modes.set(Modes::APP_CURSOR, on),
             5 => {
@@ -831,6 +894,10 @@ impl Emulator {
                 if self.verified && self.signed_end && !signed {
                     return;
                 }
+                self.capture_output();
+                if !self.controlled_output {
+                    self.output.finish();
+                }
                 self.verified = false;
                 let exit = params.get(2).and_then(|p| lossy(p).parse::<i32>().ok());
                 self.mark(Marks::DONE, exit, None);
@@ -875,6 +942,37 @@ impl Emulator {
             } else {
                 String::new()
             });
+        }
+        if !self.alt && !self.controlled_output {
+            self.capture_output();
+            if flag == Marks::PROMPT {
+                if params
+                    .get(2..)
+                    .unwrap_or_default()
+                    .contains(&&b"commands=0"[..])
+                {
+                    self.output.untracked_prompt();
+                } else if self.verified {
+                    self.suspend_output();
+                } else {
+                    self.output.prompt();
+                }
+            } else if flag == Marks::OUTPUT {
+                if self.verified {
+                    self.suspend_output();
+                } else {
+                    self.output
+                        .begin(text.clone().unwrap_or_default(), text.is_some());
+                    if self.insert
+                        || !self.autowrap
+                        || self.modes.has(Modes::MOUSE_PRESS)
+                        || self.modes.has(Modes::MOUSE_DRAG)
+                        || self.modes.has(Modes::MOUSE_MOTION)
+                    {
+                        self.suspend_output();
+                    }
+                }
+            }
         }
         if flag == Marks::OUTPUT {
             self.verified = text.is_some();

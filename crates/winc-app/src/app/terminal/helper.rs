@@ -816,6 +816,26 @@ impl App {
         }
         let t = &mut self.terminal;
         match message {
+            FromHelper::Output { tab: id, batch } => {
+                let mut limited = None;
+                if let Some(tab) = t.by_id(id) {
+                    if batch.limited && !tab.reading.limited {
+                        limited = Some(tab.label().to_owned());
+                    }
+                    tab.reading.apply(&batch);
+                    tab.rebuild_reading();
+                }
+                if let Some(client) = &t.client {
+                    client.send(&ToHelper::OutputCredit { tab: id });
+                }
+                self.terminal_filter_output(id, &batch);
+                if let Some(source) = limited {
+                    self.flash(&winc_i18n::t!(
+                        "terminal-output-budget",
+                        source = source.as_str()
+                    ));
+                }
+            }
             FromHelper::Hello { magic, version, .. } => {
                 if magic == MAGIC && version == VERSION {
                     t.ready = true;
@@ -1403,7 +1423,8 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
             event: Event::Open { .. },
             ..
         } => None,
-        FromHelper::Frame { tab, .. }
+        FromHelper::Output { tab, .. }
+        | FromHelper::Frame { tab, .. }
         | FromHelper::History { tab, .. }
         | FromHelper::Event { tab, .. }
         | FromHelper::Blocks { tab, .. }

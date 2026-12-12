@@ -689,6 +689,7 @@ pub fn terminal_menu(
         Separator,
         Item(TerminalFind, true),
         Item(TerminalClear, running),
+        Item(TerminalWrap, true),
         Separator,
         Item(TerminalMaximize, true),
         Separator,

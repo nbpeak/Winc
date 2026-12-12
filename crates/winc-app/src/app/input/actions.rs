@@ -31,6 +31,23 @@ impl App {
         if self.extract_output_action(action) {
             return true;
         }
+        // 原生菜单也通过动作入口复制，不能只处理结果页签的键盘事件。
+        if self.focus == Focus::TerminalResults && self.terminal_filter_shown() {
+            match action {
+                Copy | TerminalCopy => {
+                    self.copy_terminal_filter();
+                    return true;
+                }
+                SelectAll => {
+                    if let Some(pane) = self.terminal_filters.active_mut() {
+                        pane.selected = None;
+                    }
+                    self.request_redraw();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();

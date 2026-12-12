@@ -51,7 +51,7 @@ impl App {
         }
         matches!(
             tab.row_at(self.terminal_display_row(y)),
-            Some(ViewRow::Line(_))
+            Some(ViewRow::Line(_) | ViewRow::Output(..))
         )
     }
 
@@ -65,7 +65,7 @@ impl App {
         let cols = usize::from(tab.size.cols).max(1);
         let line = match tab.row_at(self.terminal_display_row(y))? {
             ViewRow::Line(line) => line,
-            ViewRow::Fold(..) => return None,
+            ViewRow::Fold(..) | ViewRow::Output(..) => return None,
         };
         let row = line.checked_sub(tab.history.1)?;
         Some((row as u16, col.min(cols - 1) as u16))
@@ -88,13 +88,33 @@ impl App {
         let cells = (x - grid.x) / self.metrics.terminal_cell;
         let last = tab.display_len().checked_sub(1)?;
         let row = tab.row_at(self.terminal_display_row(y).min(last))?;
+        if let ViewRow::Output(id, from, to) = row {
+            let offset = if tab.reading.wrap {
+                0
+            } else {
+                tab.reading.horizontal
+            };
+            let cells = (cells - super::tab::READING_GUTTER as f32).max(0.0);
+            let col = from
+                .saturating_add(offset)
+                .saturating_add(if between {
+                    cells.round()
+                } else {
+                    cells.floor()
+                } as usize)
+                .min(to);
+            let mut point = tab.output_point(id, col)?;
+            point.col = tab.char_boundary(point.line, point.col as f32);
+            return Some(point);
+        }
         let line = row.line(tab);
         let col = if between {
             tab.char_boundary(line, cells)
         } else {
             cells.floor().max(0.0) as usize
         }
-        .min(usize::from(tab.size.cols));
+        .min(usize::from(tab.size.cols))
+        .max(tab.reading_min_col(line));
         Some(Point { line, col })
     }
 
@@ -111,7 +131,8 @@ impl App {
         let block = match tab.row_at(self.terminal_display_row(y))? {
             ViewRow::Fold(block, _) => block,
             ViewRow::Line(line) if x < view.x => tab.block_at(line)?,
-            ViewRow::Line(_) => return None,
+            row @ ViewRow::Output(..) if x < view.x => tab.block_at(row.line(tab))?,
+            ViewRow::Line(_) | ViewRow::Output(..) => return None,
         };
         tab.blocks[block]
             .output
@@ -134,6 +155,7 @@ impl App {
             None => match tab.row_at(self.terminal_display_row(y))? {
                 ViewRow::Fold(block, _) => block,
                 ViewRow::Line(line) => tab.block_at(line)?,
+                row @ ViewRow::Output(..) => tab.block_at(row.line(tab))?,
             },
         };
         let block = &tab.blocks[block];
@@ -364,6 +386,33 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    pub(in crate::app) fn terminal_output_wheel(&mut self, dx: f32) -> bool {
+        let cell = self.metrics.terminal_cell;
+        let Some(tab) = self.terminal.tab_mut() else {
+            return false;
+        };
+        if tab.reading.wrap || tab.modes.has(Modes::ALT_SCREEN) {
+            return false;
+        }
+        let maximum = tab
+            .reading
+            .lines
+            .values()
+            .map(|line| {
+                winc_pty::width::cells(&line.text)
+                    .map(|(_, width)| width)
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0)
+            .saturating_sub(usize::from(tab.size.cols).saturating_sub(super::tab::READING_GUTTER));
+        tab.reading.horizontal = (tab.reading.horizontal as f32 - dx / cell)
+            .round()
+            .clamp(0.0, maximum as f32) as usize;
+        self.request_redraw();
+        true
     }
 
     /// 滚轮在终端上（`dy` 是逻辑像素，正数往上）。

@@ -8,6 +8,28 @@ terminal-move-to-panel = 将终端移到面板
 terminal-tab-default-name = 终端
 terminal-new = 新建终端
 terminal-module-disabled = 终端模块未启用
+terminal-tool-clear = 清除屏幕和回滚历史，保留当前输入，不停止任务
+terminal-tool-wrap = 输出自动换行；关闭后可按 Shift 滚动横向查看
+terminal-tool-line-numbers = 显示输出行号；关闭时使用终端原生排版
+terminal-tool-filter = 用选中文字新建筛选页签
+terminal-filter-selection = 先在一行输出中选中文字，再筛选
+terminal-output-horizontal = 横向查看完整输出
+terminal-output-unknown = 未识别命令边界，保留原终端显示
+terminal-output-interactive = 交互程序使用原终端网格
+terminal-output-limited = 输出阅读已达到保留上限；超长行使用终端原有显示
+terminal-output-budget = 终端“{ $source }”已达到阅读保留上限；部分内容仅在原终端显示
+terminal-filter-title = { $source } · 包含“{ $keyword }”
+terminal-filter-tab = 筛选：{ $keyword }
+terminal-filter-no-results = 尚无匹配的输出
+terminal-filter-copy = 复制结果
+terminal-filter-clear = 清空结果
+terminal-filter-closed = 来源已关闭，结果已冻结
+terminal-filter-unavailable = 原位置已清除
+terminal-filter-unknown = 未识别命令
+terminal-filter-pending = 更新中
+terminal-filter-command = 命令 { $number }
+terminal-filter-limited = 已达到保留上限，部分记录未保留或未完整收集
+terminal-filter-count = { $count } 条匹配 · Shift + 滚轮横向查看
 
 ## 终端组件
 

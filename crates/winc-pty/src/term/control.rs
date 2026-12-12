@@ -122,6 +122,7 @@ impl Emulator {
             return;
         }
         if on {
+            self.capture_output();
             if save {
                 self.save_cursor();
             }
@@ -149,6 +150,7 @@ impl Emulator {
 
     /// 修改尺寸：主屏按新宽度重排，备用屏只截断或补齐，光标跟随所在的字符移动。
     pub(super) fn resize(&mut self, cols: usize, rows: usize, keep_history: bool) {
+        self.capture_output();
         if cols == self.cols && rows == self.rows {
             return;
         }
@@ -276,6 +278,7 @@ impl Emulator {
 
     /// 复位全部状态，回滚缓冲保留（RIS）。
     pub(super) fn hard_reset(&mut self) {
+        self.suspend_output();
         let (cols, rows) = (self.cols, self.rows);
         self.primary = Screen::new(cols, rows);
         self.alternate = Screen::new(cols, rows);

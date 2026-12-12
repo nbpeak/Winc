@@ -493,6 +493,7 @@ impl App {
             unit: Unit::Char,
         });
         tab.reveal(start.line);
+        tab.reveal_output(start);
         self.fetch_terminal_history();
         self.clear_find_bar(start, end);
         self.request_redraw();
@@ -505,7 +506,10 @@ impl App {
         let Some(bar) = self.terminal_find_bar() else {
             return;
         };
-        let Some(display) = self.terminal.tab().map(|tab| tab.display_of(start.line)) else {
+        let Some(display) = self.terminal.tab().map(|tab| {
+            tab.output_display(start)
+                .unwrap_or_else(|| tab.display_of(start.line))
+        }) else {
             return;
         };
         let (first, origin) = self.terminal_origin();

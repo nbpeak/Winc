@@ -8,6 +8,28 @@ terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
 terminal-new = New Terminal
 terminal-module-disabled = The terminal module isn’t enabled
+terminal-tool-clear = Clear screen and scrollback, keeping current input; running jobs continue
+terminal-tool-wrap = Wrap output; when off, Shift-scroll to read horizontally
+terminal-tool-line-numbers = Show output line numbers; turn off to use the native terminal layout
+terminal-tool-filter = Filter by selected text in a new tab
+terminal-filter-selection = Select text within one output line to filter
+terminal-output-horizontal = Read full output horizontally
+terminal-output-unknown = Command boundaries unavailable; using the terminal grid
+terminal-output-interactive = Interactive program uses the terminal grid
+terminal-output-limited = Output retention limit reached; oversized lines use the terminal grid
+terminal-output-budget = Terminal “{ $source }” reached its reading limit; some content is available only in the original terminal
+terminal-filter-title = { $source } · Contains “{ $keyword }”
+terminal-filter-tab = Filter: { $keyword }
+terminal-filter-no-results = No matching output yet
+terminal-filter-copy = Copy results
+terminal-filter-clear = Clear results
+terminal-filter-closed = Source closed; results are frozen
+terminal-filter-unavailable = Original location was cleared
+terminal-filter-unknown = Unidentified command
+terminal-filter-pending = Updating
+terminal-filter-command = Command { $number }
+terminal-filter-limited = Retention limit reached; some records were not retained or fully collected
+terminal-filter-count = { $count } matches · Shift-scroll to read horizontally
 
 ## Terminal helper
 

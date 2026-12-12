@@ -165,6 +165,10 @@ impl App {
             return;
         }
 
+        if self.terminal_filter_key(event, &base, cmd) {
+            return;
+        }
+
         // 全屏查看图时，关闭、缩放等按键先交给查看器处理。
         if self.diagram_view_key(&event.logical_key, &base, cmd) {
             return;
@@ -229,6 +233,7 @@ impl App {
             Focus::GitPanel if self.log_active() => self.log_key(&event.logical_key),
             Focus::ExtractOutput => self.extract_output_key(&event.logical_key, m.shift_key(), cmd),
             Focus::GitPanel => {}
+            Focus::TerminalResults => {}
             Focus::Terminal => self.on_key_terminal(event),
             // 这两个输入框使用终端的键位表，Linux 的 Ctrl+V 留给终端中的程序、不在表中，在此处理。
             Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
