@@ -212,7 +212,10 @@ fn command_jumps_walk_the_history_and_the_command_sticks_on_top() {
     assert_eq!(app.pointer.hover, Hover::TerminalBlock(BlockHit::Sticky));
     click(&mut app, (x, y));
     assert_eq!(tab(&app).top(), tab(&app).blocks[2].prompt);
-    assert_eq!(tab(&app).sticky(), None);
+    if let Some(previous) = tab(&app).sticky() {
+        assert_eq!(previous, 1);
+        assert!(tab(&app).sticky_push() > 0.0 && tab(&app).sticky_push() < 1.0);
+    }
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

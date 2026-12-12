@@ -77,28 +77,8 @@ impl TerminalPanel {
 
     /// 面板是否展开且未被占满编辑区一栏的另一侧面板隐藏。
     pub(in crate::app) fn dock_visible(&self, dock: Dock) -> bool {
-        self.dock(dock).open && self.fullscreen_dock().is_none_or(|full| full == dock)
-    }
-
-    /// 另一侧面板是否在用：有标签、开着或正在动画中。
-    pub(crate) fn other_dock_in_use(&self) -> bool {
-        self.dock_has_tabs(Dock::Other) || self.other.open || self.other.motion.is_some()
-    }
-
-    /// 交换两个面板的归属：原来另一侧的面板成为默认面板，各栏和展开、最大化状态随之对调。
-    ///
-    /// 默认位置改变时调用，两侧的终端都留在原来的位置。
-    pub(super) fn swap_docks(&mut self) {
-        std::mem::swap(&mut self.primary, &mut self.other);
-        for group in self
-            .groups
-            .iter_mut()
-            .filter(|group| group.editor.is_none())
-        {
-            group.dock = group.dock.opposite();
-        }
-        self.primary.motion = None;
-        self.other.motion = None;
+        self.dock(dock).open
+            && (dock == Dock::Primary || self.fullscreen_dock().is_none_or(|full| full == dock))
     }
 }
 
@@ -112,7 +92,7 @@ impl App {
 
     /// 是否把默认面板放在编辑区右边（`terminal.position` 为 `"right"`）。
     pub(crate) fn terminal_right(&self) -> bool {
-        self.config.terminal_right == Some(true)
+        false
     }
 
     /// 指定面板的停靠位置是否在编辑区右边。
@@ -126,6 +106,13 @@ impl App {
     }
 
     /// 返回指定停靠面板的卡片，包含标签栏。未排入布局时为空矩形。
+    pub(in crate::app) fn dock_resize_card(&self, dock: Dock) -> Rect {
+        match dock {
+            Dock::Primary => self.terminal.panels.card,
+            Dock::Other => self.layout.other_terminal,
+        }
+    }
+
     pub(crate) fn terminal_dock_card(&self, dock: Dock) -> Rect {
         match dock {
             Dock::Primary => self.layout.terminal,
@@ -268,11 +255,7 @@ impl App {
     ///
     /// 与焦点位置无关，收起时焦点在面板外的留在原处。
     pub(in crate::app) fn click_terminal_button(&mut self) {
-        if self.terminal.primary.open {
-            self.set_terminal_open(false);
-        } else {
-            self.open_terminal_panel();
-        }
+        self.toggle_bottom();
         self.reset_blink();
         self.relayout();
         self.request_redraw();
@@ -304,7 +287,12 @@ impl App {
         let t = &self.terminal;
         t.dock_has_tabs(dock)
             || self.has_aux_tabs_in(dock)
-            || (dock == Dock::Primary && t.drag_opened)
+            || (dock == Dock::Primary
+                && (t.drag_opened
+                    || self
+                        .bottom_pages()
+                        .into_iter()
+                        .any(|page| self.bottom_has_content(page))))
     }
 
     /// 收起空了的面板（见 [`Self::dock_in_use`]），清掉开着和最大化的记录，存下来也是收着；
@@ -386,6 +374,13 @@ impl App {
     /// 大小逐渐变化，shell 随尺寸更新重排，与拖动分隔条时相同。默认面板收起时打开并直接最大化。
     /// 最大化后编辑区和另一侧面板不可见，焦点放进目标面板。
     pub(in crate::app) fn toggle_terminal_maximized(&mut self) {
+        if self.terminal_action_dock() == Dock::Primary {
+            if !self.terminal.primary.open {
+                self.toggle_bottom();
+            }
+            self.toggle_bottom_maximized();
+            return;
+        }
         let dock = self.terminal_action_dock();
         if !self.terminal.dock(dock).open {
             self.terminal.primary.maximized = true;
@@ -440,25 +435,13 @@ impl App {
     /// 切换默认面板的位置（编辑区右边或下面），写回配置文件并重新排版（见
     /// [`Self::terminal_position_changed`]）。
     pub(in crate::app) fn toggle_terminal_position(&mut self) {
-        self.config.terminal_right = Some(!self.terminal_right());
-        self.save_config();
-        self.terminal_position_changed();
-        self.relayout();
-        self.request_redraw();
+        self.open_bottom_terminal();
+        self.flash(winc_i18n::t!("terminal-fixed-bottom"));
     }
 
     /// `terminal.position` 已经改变：只用默认面板时，面板换到新位置，开着时先在原处收起再从新
     /// 位置出来；另一侧面板也在用时，两侧的终端都留在原处，只有默认面板换成新位置的那一个。
     pub(in crate::app) fn terminal_position_changed(&mut self) {
-        if self.terminal.other_dock_in_use() {
-            self.terminal.swap_docks();
-        } else if self.terminal.primary.open {
-            self.terminal.primary.motion =
-                self.panel_clock(MOVE_ANIMATION).map(|clock| PanelMotion {
-                    from: 1.0,
-                    moved: true,
-                    clock,
-                });
-        }
+        self.terminal.primary.motion = None;
     }
 }

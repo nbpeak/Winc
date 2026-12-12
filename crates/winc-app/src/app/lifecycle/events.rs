@@ -798,6 +798,7 @@ impl App {
         .flatten()
         .min();
 
+        earliest(&mut wake, self.extract_tick(now));
         let resize = self.terminal_resize_tick(now);
         earliest(&mut wake, resize);
         let find = self.terminal_find_wake(now);

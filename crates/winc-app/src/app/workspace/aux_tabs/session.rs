@@ -60,9 +60,9 @@ impl App {
         Some(AuxSession {
             search: self.search_session(),
             bookmarks: bookmarks.then(|| self.pinned_bookmarks_file()).flatten(),
-            bottom: panel(false),
+            bottom: AuxPanel::default(),
             right: panel(true),
-            height: self.terminal.height,
+            height: 0.0,
             width: self.terminal.width,
             tabs,
         })
@@ -74,7 +74,8 @@ impl App {
         if self.frame.bench.silent() || self.restoring_tabs() {
             return;
         }
-        match self.current_session().and_then(|s| s.aux.clone()) {
+        let session = self.current_session().cloned();
+        match session.as_ref().and_then(|s| s.aux.clone()) {
             Some(aux) => self.restore_aux_session(Some(&aux)),
             // 现场里记成开着的空面板不打开。
             None => {
@@ -82,6 +83,7 @@ impl App {
                 self.relayout();
             }
         }
+        self.restore_bottom_session(session.as_ref());
     }
 
     /// 按现场 `session` 恢复辅助栏，在恢复终端之后调用；没有记录时关掉全部结果标签。

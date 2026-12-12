@@ -305,6 +305,7 @@ impl App {
             l.search.w = l.search.w.min(rects.editor.w - 48.0).max(0.0);
             l.search.x = rects.editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w;
             l.search.y = rects.editor.y + 8.0;
+            self.layout.search.h = self.search_parts().height;
         }
     }
 

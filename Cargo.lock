@@ -3530,6 +3530,7 @@ dependencies = [
  "ignore",
  "memchr",
  "regex",
+ "regex-syntax",
  "winc-backend",
  "winc-core",
 ]

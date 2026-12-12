@@ -21,8 +21,15 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if self.bars.extract.draft.is_some() {
+            self.extract_options_action(action);
+            return true;
+        }
         if !self.action_available(action) {
             return false;
+        }
+        if self.extract_output_action(action) {
+            return true;
         }
         // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
         if self.lsp_renaming() && !renames_inline(action) {
@@ -793,7 +800,15 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if self.focus == Focus::ExtractOutput && matches!(action.group(), Group::Edit | Group::Find)
+        {
+            return matches!(action, Action::Copy | Action::SelectAll);
+        }
         match action {
+            Action::ToggleTerminalPanel | Action::MaximizeTerminal => {
+                return !self.bottom_pages().is_empty();
+            }
+            Action::ToggleOtherTerminalPanel => return self.other_terminal_button(),
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
@@ -817,24 +832,9 @@ impl App {
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
-            Action::ToggleOtherTerminalPanel
-                if !self
-                    .terminal
-                    .dock_has_tabs(crate::app::terminal::Dock::Other) =>
-            {
-                return false;
-            }
-            // 两侧面板都在用时，各终端分别移到另一侧，不再整体换位置。
-            Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => return false,
             Action::MoveTerminalToEditor | Action::MoveTerminalToOtherDock
                 if self.terminal.editor_at(self.terminal.group_at).is_some()
                     || self.terminal.tab().is_none() =>
-            {
-                return false;
-            }
-            Action::MoveTerminalToPanel
-                if !self.terminal_in_editor()
-                    || !self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
                 return false;
             }

@@ -159,11 +159,11 @@ fn pinned_lists_take_their_own_tabs() {
     assert_eq!(app.search_dialog.hits.len(), 1);
 
     let tab = |app: &App, tab| {
-        let hit = app
-            .hits
-            .terminal
-            .iter()
-            .find(|(_, h)| *h == HeaderHit::AuxTab(crate::app::AuxTab::Result(tab)));
+        let hit = app.terminal.panels.hits.iter().find(|(_, h)| {
+            *h == crate::app::workspace::bottom::Hit::Page(
+                crate::app::workspace::bottom::Page::Aux(crate::app::AuxTab::Result(tab)),
+            )
+        });
         let rect = hit.unwrap().0;
         (rect.x + 8.0, rect.y + rect.h / 2.0)
     };

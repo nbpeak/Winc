@@ -42,7 +42,7 @@ fn draw_search_bar(
 ) -> Option<Rect> {
     let p = &*app.palette;
     let bar = app.layout.search;
-    let parts = SearchParts::new(bar);
+    let parts = app.search_parts();
     let search = &app.bars.search;
     let hovered = |button| app.pointer.hover == Hover::Search(button);
     let expanded = parts.replace_field.w > 0.0;
@@ -182,13 +182,14 @@ fn draw_search_bar(
     icons::chevron(frame, center(parts.next), 8.0, Direction::Down, step, bar);
     icons::close(frame, center(parts.close), 7.0, p.text_muted, bar);
 
+    super::extract::draw_action(app, frame, &parts);
     if !expanded {
         return caret;
     }
 
     let line = Rect::new(
         field.x,
-        bar.y + BAR_HEIGHT,
+        parts.replace_field.y,
         parts.close.right() - field.x,
         1.0,
     );

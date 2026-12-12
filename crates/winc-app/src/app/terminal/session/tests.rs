@@ -4,7 +4,7 @@ use super::*;
 use winc_editor::Editor;
 
 #[test]
-fn mixed_positions_skip_ephemeral_tabs_and_shell_entries_stay_grouped() {
+fn saving_legacy_editor_groups_preserves_shells_and_uses_bottom_placement() {
     let mut editor = Editor::default();
     let a = editor.open_pending(std::path::Path::new("/p/a.rs"));
     let a = editor.documents[a].id;
@@ -42,21 +42,8 @@ fn mixed_positions_skip_ephemeral_tabs_and_shell_entries_stay_grouped() {
     assert_eq!(saved.groups[1].tabs, 2);
     assert_eq!(saved.groups[0].share, 0.4);
     assert_eq!(saved.groups[1].share, 0.7);
-    assert_eq!(
-        saved.groups[0].editor,
-        Some(TerminalEditor {
-            pane: 0,
-            tab: 3,
-            active: true
-        })
-    );
-    assert_eq!(
-        saved.groups[1].editor,
-        Some(TerminalEditor {
-            pane: 0,
-            tab: 1,
-            active: false
-        })
-    );
+    assert_eq!(saved.groups[0].editor, None);
+    assert_eq!(saved.groups[1].editor, None);
+    assert!(saved.groups.iter().all(|group| !group.other_dock));
     assert!(!saved.open);
 }

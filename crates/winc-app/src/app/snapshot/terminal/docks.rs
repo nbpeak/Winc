@@ -1,413 +1,298 @@
-//! 两侧终端面板的移动、布局、焦点及现场恢复。
-
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::app::terminal::{Dock, HeaderHit};
+use crate::app::workspace::bottom::{Hit, Page};
 use crate::keymap::Action;
-use winc_config::{Session, State};
+use winc_config::{BottomSession, BottomTab, Session, State, TerminalGroup, TerminalSession};
 use winc_pty::protocol::ToHelper;
 
-/// 在默认位置和另一侧各显示一个带名称的仿真终端。
-pub(super) fn two_docks(app: &mut App) {
-    show_terminal(app, "$ cargo run\r\nListening on 127.0.0.1:3000\r\n");
-    add_tab(app, "sh", "$ assistant\r\nReady for input\r\n> ");
-    app.terminal.tabs[0].name = "Dev server".into();
-    app.terminal.tabs[1].name = "Assistant".into();
-    app.move_terminal_to_other_dock();
+fn two_groups(app: &mut App) {
+    show_terminal(app, "$ cargo run\r\n监听中\r\n");
+    add_tab(app, "sh", "$ assistant\r\n等待输入\r\n> ");
+    app.terminal.tabs[0].name = "开发服务".into();
+    app.terminal.tabs[1].name = "助手".into();
+    app.move_terminal_to_new_group();
     paint(app);
 }
 
-/// 在指定的逻辑坐标处单击鼠标左键。
-fn click_at(app: &mut App, x: f32, y: f32) {
+fn click_at(app: &mut App, rect: Rect) {
     app.pointer.last_click = None;
-    app.on_mouse_move(x, y);
+    app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
 }
 
-/// 删除测试目录，不检查结果：接上的记录脚本在后台启动，可能在目录清空之后才在其中建文件。
-fn remove_sample(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
+fn show_git(app: &mut App) {
+    app.git.panel.docked = true;
+    app.open_log_document("测试日志");
+    app.select_bottom(Page::Git, true);
 }
 
-/// 返回当前终端栏所属的停靠面板。
-fn active_dock(app: &App) -> Dock {
-    app.terminal.group_dock(app.terminal.group_at)
-}
-
-/// 从两种右键菜单移动同一标签，核对会话编号和辅助进程收到的消息。
 #[test]
-fn terminal_tab_and_body_menus_move_the_same_live_tab_between_docks() {
-    let dir = sample_folder("terminal-docks-menu");
+fn legacy_position_actions_keep_live_shells_in_bottom_without_spawn_or_close() {
+    let dir = sample_folder("bottom-legacy-actions");
     let mut app = app_with(&dir.join("short.rs"), false);
-    show_terminal(&mut app, "$ ");
-    add_tab(&mut app, "sh", "keep\r\n");
+    two_groups(&mut app);
     let log = app.attach_recording_helper(&dir);
-    paint(&mut app);
-    let tab = app
-        .hits
-        .terminal
-        .iter()
-        .find(|(_, hit)| *hit == HeaderHit::Tab(0))
-        .unwrap()
-        .0;
-    for (x, y, right) in [(tab.x + 8.0, tab.y + tab.h / 2.0, true), (0.0, 0.0, false)] {
-        let (x, y) = if right {
-            (x, y)
-        } else {
-            let grid = app.terminal_grid();
-            (grid.x + 12.0, grid.y + 12.0)
-        };
-        app.on_mouse_move(x, y);
-        app.on_mouse_down(MouseButton::Right);
-        app.on_mouse_up(MouseButton::Right);
-        let command = MenuCommand::MoveTerminalToDock(right);
+    let ids: Vec<_> = app.terminal.all_tabs().map(|tab| tab.id).collect();
+    for action in [
+        Action::MoveTerminalToOtherDock,
+        Action::MoveTerminalToEditor,
+        Action::MoveTerminalToPanel,
+        Action::ToggleTerminalPosition,
+    ] {
+        assert!(app.run_action(action));
         assert!(
-            app.overlays
-                .context_menu
-                .as_ref()
-                .unwrap()
-                .entries
-                .contains(&MenuEntry::Item(command, true))
+            app.terminal
+                .groups
+                .iter()
+                .all(|group| group.dock == Dock::Primary && group.editor.is_none())
         );
-        app.run_menu_command(command);
-        paint(&mut app);
-        assert_eq!(app.terminal.tab().unwrap().id, 1);
         assert_eq!(
-            active_dock(&app),
-            if right { Dock::Other } else { Dock::Primary }
+            app.terminal
+                .all_tabs()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>(),
+            ids
         );
+        assert_eq!(app.layout.other_terminal, Rect::default());
     }
-    assert!(!app.terminal.other.open);
-    assert_eq!(app.terminal.tabs.len(), 2);
     assert!(
         app.sent_to_helper(&log)
             .iter()
             .all(|message| !matches!(message, ToHelper::Spawn { .. } | ToHelper::Close { .. }))
     );
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 关闭另一侧面板的最后一个标签时保留默认面板。
 #[test]
-fn closing_the_last_secondary_terminal_keeps_the_default_dock_open() {
-    let mut app = blank_app(false);
-    two_docks(&mut app);
+fn closing_last_shell_selects_an_existing_git_page_without_creating_a_shell() {
+    let dir = sample_folder("bottom-close-last-shell");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    show_terminal(&mut app, "$ ");
+    app.attach_idle_helper();
+    show_git(&mut app);
+    app.activate_bottom(Page::Terminal);
     app.close_terminal_tab(0);
-    assert!(!app.terminal.other.open);
-    assert_eq!(app.layout.other_terminal, Rect::default());
-    assert!(app.terminal.primary.open);
-    assert_eq!(app.terminal.tab().unwrap().id, 1);
+    assert!(app.terminal.tabs.is_empty() && app.terminal.want.is_empty());
+    assert!(app.git_panel_shown());
+    assert_eq!(app.focus, Focus::GitPanel);
+    assert!(!app.terminal_connected());
+    app.close_panel_log(0);
+    assert!(!app.terminal.primary.open);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 最大化和收起分别作用于目标面板，并检查恢复后的焦点和标签。
 #[test]
-fn terminal_focus_maximise_and_collapse_belong_to_the_selected_dock() {
+fn shared_header_hides_and_restores_the_last_page_and_focus() {
     let mut app = blank_app(false);
-    two_docks(&mut app);
-    for dock in Dock::ALL {
-        let card = app.terminal_dock_card(dock);
-        click_at(&mut app, card.x + 30.0, card.y + card.h / 2.0);
-        assert_eq!(app.focus, Focus::Terminal);
-        assert_eq!(active_dock(&app), dock);
-        app.run_action(Action::MaximizeTerminal);
-        assert!(app.terminal.dock(dock).maximized);
-        assert!(!app.terminal.dock(dock.opposite()).maximized);
-        assert_eq!(app.terminal_dock_card(dock), app.layout.column);
-        assert_eq!(app.terminal_dock_card(dock.opposite()), Rect::default());
-        app.run_action(Action::MaximizeTerminal);
-        assert!(app.terminal_dock_card(dock.opposite()).w > 0.0);
-        paint(&mut app);
-    }
+    two_groups(&mut app);
+    show_git(&mut app);
+    paint(&mut app);
     let hide = app
-        .hits
         .terminal
+        .panels
+        .hits
         .iter()
-        .find(|(_, hit)| *hit == HeaderHit::Hide)
+        .find(|(_, hit)| *hit == Hit::Hide)
         .unwrap()
         .0;
-    click_at(&mut app, hide.x + hide.w / 2.0, hide.y + hide.h / 2.0);
+    click_at(&mut app, hide);
+    assert!(!app.terminal.primary.open);
     assert_eq!(app.focus, Focus::Editor);
-    assert!(!app.terminal.other.open && app.terminal.primary.open);
-    // 收起后从状态栏上该面板的开关展开。
-    paint(&mut app);
-    let item = crate::app::StatusItem::OtherTerminal;
-    let button = app.hits.status.iter().find(|(_, i)| *i == item).unwrap().0;
-    click_at(
-        &mut app,
-        button.x + button.w / 2.0,
-        button.y + button.h / 2.0,
-    );
-    assert!(app.terminal.other.open);
-    assert_eq!(active_dock(&app), Dock::Other);
-    assert_eq!(app.focus, Focus::Terminal);
-    assert_eq!(app.terminal.tab().unwrap().id, 2);
+    assert_eq!(app.terminal.tab_count(), 2);
     assert!(app.run_action(Action::ToggleTerminalPanel));
-    assert!(!app.terminal.primary.open && app.terminal.other.open);
-    assert_eq!(app.focus, Focus::Terminal);
+    assert!(app.git_panel_shown());
+    assert_eq!(app.focus, Focus::GitPanel);
+    assert!(app.run_action(Action::MaximizeTerminal));
+    let maximized = app.terminal.panels.card;
+    app.activate_bottom(Page::Terminal);
+    assert_eq!(app.terminal.panels.card, maximized);
+    assert!(app.terminal.primary.maximized);
+    app.run_action(Action::MaximizeTerminal);
+    assert!(!app.terminal.primary.maximized);
 }
 
-/// 现场往返保存后恢复两个面板的开关、尺寸和标签归属。
 #[test]
-fn terminal_session_round_trips_a_closed_default_dock_and_an_open_secondary_dock() {
-    let dir = sample_folder("terminal-docks-session");
+fn shared_session_keeps_shell_groups_and_one_geometry_record() {
+    let dir = sample_folder("bottom-session-groups");
     let mut app = app_with(&dir.join("short.rs"), false);
-    two_docks(&mut app);
+    two_groups(&mut app);
     app.terminal.height = 291.0;
-    app.terminal.width = 407.0;
-    app.click_terminal_button();
-    app.terminal.tab_mut().unwrap().shell = Some("/bin/sh".into());
-    let saved = app.terminal_session_with_tabs(&[]).unwrap();
+    app.hide_bottom();
     let mut state = State::default();
     state.set_session(Session {
         folder: dir.clone(),
-        terminal: Some(saved.clone()),
-        ..Session::default()
+        terminal: app.terminal_session_with_tabs(&[]),
+        bottom: Some(app.bottom_session()),
+        ..Default::default()
     });
-    let state = State::parse(&state.to_json());
-    let session = state.session_for(&dir).unwrap().terminal.as_ref().unwrap();
-    assert_eq!(session, &saved);
+    let json = state.to_json();
+    assert_eq!(json.matches("\"height\"").count(), 1);
+    let state = State::parse(&json);
+    let session = state.session_for(&dir).unwrap();
     app.close_all_terminal_tabs();
-    app.restore_terminal(session);
-    app.terminal.error = None;
-    app.attach_recording_helper(&dir);
-    app.relayout();
-    paint(&mut app);
-    assert!(!app.terminal.primary.open && app.terminal.other.open);
+    app.restore_terminal(session.terminal.as_ref().unwrap());
+    app.restore_bottom_session(Some(session));
+    app.attach_idle_helper();
+    assert!(!app.terminal.primary.open);
     assert_eq!(app.terminal.height, 291.0);
-    assert_eq!(app.terminal.width, 407.0);
-    for (dock, name) in [(Dock::Primary, "Dev server"), (Dock::Other, "Assistant")] {
-        let at = app.terminal.dock_groups(dock).next().unwrap();
-        assert_eq!(app.terminal.group_tabs(at)[0].name, name);
-    }
-    remove_sample(&dir);
-}
-
-/// 只用默认面板时，更换默认位置会把面板移到新位置。两侧都在用时终端都留在原处，只是默认面板
-/// 换成新位置上的那一个；整个面板换位置的按钮和命令不再提供。
-#[test]
-fn terminal_position_moves_a_single_dock_and_keeps_two_docks_in_place() {
-    let mut app = blank_app(false);
-    show_terminal(&mut app, "$ ");
-    assert!(app.layout.terminal.y > app.layout.editor.y);
-    assert_eq!(app.layout.other_terminal, Rect::default());
+    app.activate_bottom(Page::Terminal);
+    app.relayout();
+    assert_eq!(app.terminal.tab_count(), 2);
+    assert_eq!(
+        app.terminal
+            .all_tabs()
+            .map(|tab| tab.name.as_str())
+            .collect::<Vec<_>>(),
+        ["开发服务", "助手"]
+    );
     assert!(
-        app.terminal_session_with_tabs(&[])
-            .unwrap()
+        app.terminal
             .groups
-            .is_empty()
-    );
-    app.set_terminal_position(true);
-    assert!(app.layout.terminal.x > app.layout.editor.right());
-    assert_eq!(app.layout.other_terminal, Rect::default());
-
-    add_tab(&mut app, "sh", "$ ");
-    app.move_terminal_to_other_dock();
-    paint(&mut app);
-    let (right, bottom) = (app.layout.terminal, app.layout.other_terminal);
-    let position =
-        |app: &App| (app.hits.terminal.iter()).any(|(_, hit)| *hit == HeaderHit::Position);
-    assert!(!position(&app));
-    assert!(!app.action_available(Action::ToggleTerminalPosition));
-    let grid = app.terminal_grid();
-    app.on_mouse_move(grid.x + 12.0, grid.y + 12.0);
-    app.on_mouse_down(MouseButton::Right);
-    app.on_mouse_up(MouseButton::Right);
-    let commands = menu_commands(&app);
-    assert!(commands.contains(&(MenuCommand::MoveTerminalToDock(true), true)));
-    assert!(
-        !commands
             .iter()
-            .any(|(c, _)| *c == MenuCommand::TerminalDock)
+            .all(|group| group.dock == Dock::Primary)
     );
-    app.overlays.context_menu = None;
-
-    // 设置页改默认位置：两个面板都不动，底部的面板成为默认面板。
-    app.set_terminal_position(false);
-    assert_eq!(
-        (app.layout.terminal, app.layout.other_terminal),
-        (bottom, right)
-    );
-    assert_eq!(app.terminal.tab().unwrap().id, 2);
-    assert_eq!(active_dock(&app), Dock::Primary);
-    // 配置文件改默认位置同样如此。
-    let mut config = app.config.clone();
-    config.terminal_right = Some(true);
-    app.adopt_config(config);
-    assert_eq!(
-        (app.layout.terminal, app.layout.other_terminal),
-        (right, bottom)
-    );
-    assert_eq!(active_dock(&app), Dock::Other);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 现场记下默认面板所在的一侧：恢复时默认位置已经换了边，终端仍回到原来的一侧。
 #[test]
-fn restored_terminals_stay_on_their_side_after_the_default_position_changes() {
-    let dir = sample_folder("terminal-docks-position-restore");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    show_terminal(&mut app, "$ ");
-    assert!(app.run_action(Action::MoveTerminalToOtherDock));
-    assert!(app.dock_right(active_dock(&app)));
-    let saved = app.terminal_session_with_tabs(&[]).unwrap();
-    assert_eq!(saved.right, Some(false));
-    let mut state = State::default();
-    state.set_session(Session {
-        folder: dir.clone(),
-        terminal: Some(saved),
-        ..Session::default()
-    });
-    let state = State::parse(&state.to_json());
-    let session = state.session_for(&dir).unwrap().terminal.as_ref().unwrap();
-    app.close_all_terminal_tabs();
-    app.config.terminal_right = Some(true);
-    app.restore_terminal(session);
-    app.terminal.error = None;
-    app.attach_recording_helper(&dir);
-    paint(&mut app);
-    assert_eq!(app.terminal.tab_count(), 1);
-    assert_eq!(active_dock(&app), Dock::Primary);
-    assert!(app.dock_right(Dock::Primary));
-    assert!(app.terminal.primary.open && !app.terminal.other.open);
-    remove_sample(&dir);
-}
-
-/// 只有另一侧面板有终端时，恢复面板归属和开关状态。
-#[test]
-fn a_single_terminal_on_the_other_side_keeps_its_dock_after_restore() {
-    let dir = sample_folder("terminal-docks-other-only");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    show_terminal(&mut app, "$ ");
-    assert!(app.run_action(Action::MoveTerminalToOtherDock));
-    assert!(!app.terminal.primary.open && app.terminal.other.open);
-    let saved = app.terminal_session_with_tabs(&[]).unwrap();
-    assert_eq!(saved.groups.len(), 1);
-    assert!(saved.groups[0].other_dock);
-    let mut state = State::default();
-    state.set_session(Session {
-        folder: dir.clone(),
-        terminal: Some(saved),
-        ..Session::default()
-    });
-    let state = State::parse(&state.to_json());
-    let session = state.session_for(&dir).unwrap().terminal.as_ref().unwrap();
-    app.close_all_terminal_tabs();
-    app.restore_terminal(session);
-    app.terminal.error = None;
-    app.attach_recording_helper(&dir);
-    paint(&mut app);
-    assert_eq!(app.terminal.tab_count(), 1);
-    assert_eq!(active_dock(&app), Dock::Other);
-    assert!(!app.terminal.primary.open && app.terminal.other.open);
-    remove_sample(&dir);
-}
-
-/// 唯一的终端在右侧面板，下方面板却记成开着：恢复后下方面板不排、不画，存回去也是收着。
-#[test]
-fn restoring_never_opens_an_empty_panel() {
-    let dir = sample_folder("terminal-docks-empty-restore");
-    let mut app = app_with(&dir.join("short.rs"), false);
+fn old_right_only_layout_uses_default_bottom_height_and_keeps_the_shell() {
+    let mut app = blank_app(false);
     app.config.terminal_enabled = Some(true);
-    let session = winc_config::TerminalSession {
-        tabs: vec![PathBuf::new()],
-        open: true,
+    let session = TerminalSession {
+        tabs: vec!["/tmp".into()],
+        names: vec!["右侧旧会话".into()],
+        open: false,
         other_open: true,
+        height: 270.0,
+        width: 430.0,
         right: Some(false),
-        groups: vec![winc_config::TerminalGroup {
+        groups: vec![TerminalGroup {
             tabs: 1,
             share: 1.0,
-            editor: None,
             other_dock: true,
+            editor: None,
         }],
         ..Default::default()
     };
-    let folder = app.session_key().unwrap();
-    app.state.set_session(Session {
-        folder,
-        terminal: Some(session),
-        ..Session::default()
-    });
-    app.restore_terminal_for_window();
-    app.restore_aux_for_window();
-    app.terminal.error = None;
-    app.attach_recording_helper(&dir);
-    paint(&mut app);
-    assert_eq!(app.terminal_dock_card(Dock::Primary), Rect::default());
-    assert!(!app.terminal.primary.open && app.terminal.other.open);
-    assert!(app.terminal_dock_card(Dock::Other).w > 0.0);
-    assert_eq!(active_dock(&app), Dock::Other);
-    assert!(!app.terminal_session_with_tabs(&[]).unwrap().open);
-    remove_sample(&dir);
+    app.restore_terminal(&session);
+    assert!(app.terminal.primary.open);
+    assert!(!app.terminal.other.open);
+    assert_eq!(
+        app.terminal.height,
+        crate::app::workspace::bottom::DEFAULT_HEIGHT
+    );
+    app.attach_idle_helper();
+    app.relayout();
+    assert_eq!(app.terminal.tab_count(), 1);
+    assert_eq!(app.terminal.tab().unwrap().name, "右侧旧会话");
+    assert_eq!(app.terminal.group_dock(0), Dock::Primary);
 }
 
-/// 最大化一侧面板后，仅向可见面板的前台终端发送帧额度。
 #[test]
-fn hidden_terminal_docks_do_not_receive_frame_credit() {
-    let dir = sample_folder("terminal-docks-credit");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    two_docks(&mut app);
-    let log = app.attach_recording_helper(&dir);
-    for dock in Dock::ALL {
-        let hidden = dock.opposite();
-        app.set_terminal_maximized(dock, true);
-        for at in 0..app.terminal.group_count() {
-            app.with_terminal_group(at, |app| {
-                app.terminal.tab_mut().unwrap().credit_due = true;
-            });
-        }
-        let hidden_group = app.terminal.dock_groups(hidden).next().unwrap();
-        let hidden_id = app.terminal.group_tabs(hidden_group)[0].id;
-        let before = app.sent_to_helper(&log).len();
-        app.after_terminal_frame();
-        let messages = app.sent_to_helper(&log);
-        let credits: Vec<_> = messages[before..]
-            .iter()
-            .filter_map(|message| match message {
-                ToHelper::Credit { tab } => Some(*tab),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(credits.len(), 1);
-        assert_ne!(credits[0], hidden_id);
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 回归：底部面板显示「搜索」标签时，另一侧面板中切换终端、最大化底部面板都不换掉该标签，焦点
-/// 留在结果列表；最大化后被盖住的编辑区新建按钮不接走面板标签栏的点击。
-#[test]
-fn the_search_tab_survives_the_other_dock_and_maximizing() {
+fn fixed_position_settings_and_menus_offer_no_right_or_editor_destination() {
     let mut app = blank_app(false);
-    two_docks(&mut app);
-    app.dock_search_results();
+    two_groups(&mut app);
+    let card = app.terminal.panels.card;
+    app.set_terminal_position(true);
+    assert_eq!(app.terminal.panels.card, card);
+    assert!(!app.terminal_right());
+    let mut config = app.config.clone();
+    config.terminal_right = Some(true);
+    app.adopt_config(config);
+    assert_eq!(app.terminal.panels.card, card);
     paint(&mut app);
-    let hit = |app: &App, dock: Dock, target: HeaderHit| {
-        let group = app.terminal.dock_groups(dock).next().unwrap();
-        let hits = &app.hits.terminal_groups[group];
-        hits.iter().find(|(_, hit)| *hit == target).map(|(r, _)| *r)
-    };
-    let tab = hit(&app, Dock::Other, HeaderHit::Tab(0)).unwrap();
-    click_at(&mut app, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
-    assert_eq!(active_dock(&app), Dock::Other);
-    assert!(app.search_dialog.in_panel);
+    assert!(!app.hits.terminal.iter().any(|(_, hit)| matches!(
+        hit,
+        HeaderHit::Position | HeaderHit::Hide | HeaderHit::Maximize
+    )));
+    let choices = crate::app::input::context_menu::terminal_position_menu();
+    assert_eq!(
+        choices,
+        vec![MenuEntry::Item(MenuCommand::TerminalPosition(false), false)]
+    );
+}
 
+#[test]
+fn hidden_terminal_page_receives_no_credit_and_reopening_keeps_every_group() {
+    let dir = sample_folder("bottom-hidden-credit");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    two_groups(&mut app);
+    let log = app.attach_recording_helper(&dir);
+    show_git(&mut app);
+    for group in 0..app.terminal.group_count() {
+        app.with_terminal_group(group, |app| {
+            app.terminal.tab_mut().unwrap().credit_due = true
+        });
+    }
+    let before = app.sent_to_helper(&log).len();
+    app.after_terminal_frame();
+    assert!(
+        !app.sent_to_helper(&log)[before..]
+            .iter()
+            .any(|message| matches!(message, ToHelper::Credit { .. }))
+    );
+    app.activate_bottom(Page::Terminal);
+    app.after_terminal_frame();
+    let sent = app.sent_to_helper(&log);
+    let mut credits: Vec<_> = sent[before..]
+        .iter()
+        .filter_map(|message| match message {
+            ToHelper::Credit { tab } => Some(*tab),
+            _ => None,
+        })
+        .collect();
+    credits.sort();
+    credits.dedup();
+    assert_eq!(credits, [1, 2]);
+    assert!(
+        sent[before..]
+            .iter()
+            .all(|message| !matches!(message, ToHelper::Close { .. } | ToHelper::Spawn { .. }))
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn search_results_and_right_outline_use_fixed_sides_while_bottom_maximizes() {
+    let mut app = blank_app(false);
+    two_groups(&mut app);
+    app.dock_search_results();
+    assert_eq!(
+        app.bottom_selected(),
+        Page::Aux(crate::app::AuxTab::Result(None))
+    );
+    app.set_outline_position(winc_config::OutlinePosition::Right);
+    assert!(app.terminal.other.open);
     app.show_result_tab(None);
     app.run_action(Action::MaximizeTerminal);
-    app.terminal.primary.grow = None;
     paint(&mut app);
     assert!(app.docked_search_shown());
     assert_eq!(app.focus, Focus::SearchDock);
-    let tab = hit(&app, Dock::Primary, HeaderHit::Tab(0)).unwrap();
-    click_at(&mut app, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
-    paint(&mut app);
-    assert!(!app.docked_search_shown());
-    let search = hit(
-        &app,
-        Dock::Primary,
-        HeaderHit::AuxTab(crate::app::AuxTab::Result(None)),
-    )
-    .unwrap();
-    click_at(&mut app, search.x + 10.0, search.y + search.h / 2.0);
+    assert_eq!(app.layout.other_terminal, Rect::default());
+    app.activate_bottom(Page::Terminal);
+    assert!(app.terminal.primary.maximized);
+    app.show_result_tab(None);
     assert!(app.docked_search_shown());
-    assert_eq!(app.editor.tab_count(), 0);
+    app.run_action(Action::MaximizeTerminal);
+    assert!(app.layout.other_terminal.w > 0.0);
+}
+
+#[test]
+fn unavailable_saved_page_does_not_launch_a_new_shell() {
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    let session = Session {
+        bottom: Some(BottomSession {
+            open: true,
+            selected: BottomTab::Extract,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    app.restore_bottom_session(Some(&session));
+    assert!(!app.terminal.primary.open);
+    assert!(app.terminal.want.is_empty());
+    assert!(!app.terminal_connected());
 }

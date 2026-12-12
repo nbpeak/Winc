@@ -3,6 +3,7 @@
 //! 每一项设置的键名和读写规则由 `fields` 模块给出。
 
 mod auto_pairs;
+mod extract;
 mod fields;
 mod proxy;
 mod transfer;
@@ -16,6 +17,7 @@ use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
+pub use extract::{ExtractCsv, ExtractMode, ExtractRules};
 pub use transfer::{Imported, export_config, import_config};
 
 /// 用户配置。
@@ -23,6 +25,8 @@ pub use transfer::{Imported, export_config, import_config};
 /// 每一项都是可选的，`None`（集合类型为空）表示用户没写过，使用默认值。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
+    #[doc = "当前文件提取规则；未设置时使用默认规则。"]
+    pub extract: Option<ExtractRules>,
     /// 编辑区等宽字体，可以是字体名（如 `Menlo`），也可以是字体文件路径。
     pub editor_font: Option<String>,
     /// 编辑区字号（点）。

@@ -508,6 +508,7 @@ pub enum Focus {
     LogBranchSearch,
     /// Git 面板中的日志（面板模式下日志获得焦点时）。
     GitPanel,
+    ExtractOutput,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
 }
@@ -524,6 +525,7 @@ impl Focus {
                 | Focus::CommitList
                 | Focus::Outline
                 | Focus::Terminal
+                | Focus::ExtractOutput
         )
     }
 
@@ -602,6 +604,11 @@ enum Drag {
     },
     /// 在日志详情中拖选文字（`App::drag_log_text`）。
     LogText,
+    ExtractText,
+    ExtractScroll {
+        vertical: bool,
+        grab: f32,
+    },
     /// 在十六进制视图中拖选字节（`App::drag_hex`）。
     Hex,
     /// 在 Markdown 预览中拖选文字（`App::drag_markdown`）。

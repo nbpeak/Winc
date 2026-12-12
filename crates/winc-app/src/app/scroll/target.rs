@@ -10,6 +10,7 @@ use crate::app::workspace::picker::picker_span;
 /// 滚轮、触控板和触摸惯性滚动的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollTarget {
+    ExtractOutput,
     /// 窗口内的提示框打开时不滚动任何内容。
     Blocked,
     /// 窗口内的菜单：滚动鼠标所在的一级。
@@ -98,6 +99,9 @@ impl App {
         if self.popup().is_some() {
             return ScrollTarget::Popup;
         }
+        if self.bars.extract.draft.is_some() {
+            return ScrollTarget::Dialog;
+        }
         if self.overlays.form_dialog.is_some() {
             return if self.picker_chooses_form_base() {
                 if l.picker.contains(x, y) {
@@ -132,6 +136,12 @@ impl App {
             return ScrollTarget::TerminalFind(self.field_at(x, y) == Some(Focus::TerminalFind));
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
+        if self.extract_output_hit(x, y).is_some()
+            && !(self.overlays.picker.open && l.picker.contains(x, y))
+            && self.search_dialog_part_at(x, y).is_none()
+        {
+            return ScrollTarget::ExtractOutput;
+        }
         if self.in_git_panel(x, y) {
             let parts = self.log_parts();
             return if parts.details.contains(x, y) {
@@ -241,6 +251,9 @@ impl App {
                 self.popup_wheel(dy);
                 self.pointer.mouse = mouse;
             }
+            ScrollTarget::Dialog if self.bars.extract.draft.is_some() => {
+                self.scroll_extract_options_at(x, y, dy)
+            }
             ScrollTarget::Dialog => self.rebase_wheel(dy),
             ScrollTarget::Settings => self.settings_scroll_by(dy),
             ScrollTarget::SettingsNav => self.settings_nav_scroll_by(dy),
@@ -286,6 +299,7 @@ impl App {
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
+            ScrollTarget::ExtractOutput => self.scroll_extract_output(-sx, -sy),
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker
             | ScrollTarget::Commit

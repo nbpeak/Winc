@@ -251,6 +251,8 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
+    #[doc = "共享底部的唯一布局记录；缺失时迁移旧终端和辅助栏布局。"]
+    pub bottom: Option<BottomSession>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
@@ -1326,6 +1328,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 }
 
 mod aux_layout;
+mod bottom;
 mod chosen;
 mod places;
 mod recent;
@@ -1335,6 +1338,7 @@ mod session;
 mod terminal;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
+pub use bottom::{BottomSession, BottomTab};
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use repositories::SessionRepositories;

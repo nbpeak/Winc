@@ -67,7 +67,12 @@ impl App {
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
         if item == StatusItem::Terminal {
-            return self.click_terminal_button();
+            if self.bottom_shown(crate::app::workspace::bottom::Page::Terminal) {
+                self.hide_bottom();
+            } else {
+                self.open_bottom_terminal();
+            }
+            return;
         }
         if item == StatusItem::OtherTerminal {
             return self.toggle_other_terminal_dock();

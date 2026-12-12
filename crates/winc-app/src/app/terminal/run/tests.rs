@@ -22,7 +22,7 @@ fn texts(args: &[Vec<u8>]) -> Vec<String> {
 fn shells_are_told_apart_by_name() {
     for (program, kind) in [
         ("/bin/zsh", ShellKind::Posix),
-        ("fish", ShellKind::Posix),
+        ("fish", ShellKind::Fish),
         ("pwsh", ShellKind::PowerShell),
         (r"C:\Windows\System32\PowerShell.exe", ShellKind::PowerShell),
         ("cmd.exe", ShellKind::Cmd),
@@ -65,7 +65,7 @@ fn posix_runs_the_line_in_the_default_shell() {
         (b"RUST_LOG".to_vec(), b"old".to_vec()),
         (b"HOME".to_vec(), b"/h".to_vec()),
     ];
-    let (launch, env) = run_launch(&config(), Path::new("/p"), None, false, env);
+    let (launch, env) = run_launch(&config(), Path::new("/p"), None, false, env).unwrap();
     assert_eq!(launch.program, None);
     assert!(launch.login);
     assert_eq!(
@@ -74,13 +74,17 @@ fn posix_runs_the_line_in_the_default_shell() {
     );
     assert_eq!(
         texts(&launch.args),
-        ["-i", "-c", r"cargo run --release 'a b' 'it'\''s'"]
+        [
+            "-i",
+            "-c",
+            r"export RUST_LOG='debug info'; cargo run --release 'a b' 'it'\''s'"
+        ]
     );
     assert_eq!(
         env,
         [
+            (b"RUST_LOG".to_vec(), b"old".to_vec()),
             (b"HOME".to_vec(), b"/h".to_vec()),
-            (b"RUST_LOG".to_vec(), b"debug info".to_vec()),
         ]
     );
 }
@@ -95,10 +99,15 @@ fn configured_shells_keep_their_arguments() {
         ..config()
     };
     let shell = Some("/bin/bash --norc");
-    let (launch, _) = run_launch(&plain, Path::new("/p"), shell, false, Vec::new());
+    let (launch, _) = run_launch(&plain, Path::new("/p"), shell, false, Vec::new()).unwrap();
     assert_eq!(launch.program.as_deref(), Some(&b"/bin/bash"[..]));
     assert_eq!(launch.cwd, b"/p");
     assert_eq!(texts(&launch.args), ["--norc", "-i", "-c", "cargo run"]);
+    let inherited = vec![(b"SHELL".to_vec(), b"/usr/local/bin/pwsh".to_vec())];
+    let (launch, env) =
+        run_launch(&plain, Path::new("/p"), None, false, inherited.clone()).unwrap();
+    assert_eq!(texts(&launch.args), ["-i", "-c", "cargo run"]);
+    assert_eq!(env, inherited);
 }
 
 /// Windows 上默认用 PowerShell，环境变量名不区分大小写。
@@ -106,13 +115,17 @@ fn configured_shells_keep_their_arguments() {
 fn windows_uses_powershell_and_ignores_variable_case() {
     let env = vec![(b"rust_log".to_vec(), b"old".to_vec())];
     let root = Path::new(r"C:\p");
-    let (launch, env) = run_launch(&config(), root, None, true, env);
+    let (launch, env) = run_launch(&config(), root, None, true, env).unwrap();
     assert_eq!(launch.program, None);
     assert_eq!(
         texts(&launch.args),
-        ["-NoLogo", "-Command", "cargo run --release 'a b' 'it''s'"]
+        [
+            "-NoLogo",
+            "-Command",
+            "[Environment]::SetEnvironmentVariable('RUST_LOG', ('debug info'), 'Process'); cargo run --release 'a b' 'it''s'"
+        ]
     );
-    assert_eq!(env, [(b"RUST_LOG".to_vec(), b"debug info".to_vec())]);
+    assert_eq!(env, [(b"rust_log".to_vec(), b"old".to_vec())]);
 }
 
 /// `wsl.exe` 里由用户的 shell 执行命令行，环境变量写在命令行中，不改 Windows 一侧的环境。
@@ -123,7 +136,8 @@ fn wsl_sets_variables_inside_the_distribution() {
         cwd: None,
         ..config()
     };
-    let (launch, env) = run_launch(&plain, Path::new("/p"), Some("wsl.exe"), true, Vec::new());
+    let (launch, env) =
+        run_launch(&plain, Path::new("/p"), Some("wsl.exe"), true, Vec::new()).unwrap();
     assert!(env.is_empty());
     assert_eq!(
         texts(&launch.args),
@@ -131,9 +145,10 @@ fn wsl_sets_variables_inside_the_distribution() {
             "--exec",
             "sh",
             "-c",
-            r#"exec "${SHELL:-/bin/sh}" -lic "$1""#,
+            r#"case "${SHELL##*/}" in fish) exec "$SHELL" -lic "$2";; *) exec "${SHELL:-/bin/sh}" -lic "$1";; esac"#,
             "sh",
             "export RUST_LOG='debug info'; cargo run",
+            "set -gx RUST_LOG 'debug info'; cargo run",
         ]
     );
 }
@@ -149,11 +164,11 @@ fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {
         env: Vec::new(),
     };
     let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
-    let (launch, _) = run_launch(&config, root, Some("pwsh.exe"), true, Vec::new());
+    let (launch, _) = run_launch(&config, root, Some("pwsh.exe"), true, Vec::new()).unwrap();
     assert_eq!(launch.program.as_deref(), Some(&b"wsl.exe"[..]));
     // 本机的项目按设置的 shell 运行。
     let local = Path::new(r"C:\code\project");
-    let (launch, _) = run_launch(&config, local, Some("pwsh.exe"), true, Vec::new());
+    let (launch, _) = run_launch(&config, local, Some("pwsh.exe"), true, Vec::new()).unwrap();
     assert_eq!(launch.program.as_deref(), Some(&b"pwsh.exe"[..]));
 }
 
@@ -229,7 +244,7 @@ fn a_script_runs_in_its_own_folder_under_its_file_name() {
     assert_eq!(config("/code/my project/build.sh").cwd, None);
     assert_eq!(config("/tmp/x/build.sh").cwd.as_deref(), Some("/tmp/x"));
 
-    let (launch, _) = run_launch(&nested, root, Some("/bin/zsh"), false, Vec::new());
+    let (launch, _) = run_launch(&nested, root, Some("/bin/zsh"), false, Vec::new()).unwrap();
     let line = "sh '/code/my project/tools/ci/build.sh'";
     assert_eq!(texts(&launch.args), ["-i", "-c", line]);
 }
@@ -339,7 +354,7 @@ fn virtual_environments_run_relative_to_the_script() {
     let python = || Python::Venv(".venv", 2);
     let config = script_config(path, root, ShellKind::Posix, (false, false), python).unwrap();
     assert_eq!(config.cwd.as_deref(), Some("tools/ci"));
-    let (launch, _) = run_launch(&config, root, Some("/bin/zsh"), false, Vec::new());
+    let (launch, _) = run_launch(&config, root, Some("/bin/zsh"), false, Vec::new()).unwrap();
     let line = "../../.venv/bin/python '/code/my project/tools/ci/run.py'";
     assert_eq!(texts(&launch.args), ["-i", "-c", line]);
 }

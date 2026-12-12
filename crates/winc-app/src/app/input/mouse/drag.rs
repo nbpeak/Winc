@@ -55,6 +55,16 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.bars.extract.draft.is_some() {
+            if self.pointer.drag == Drag::Field
+                && let Some(field) = self.focused_field()
+            {
+                let pos = field.view.position_at_point(x, y);
+                field.set_caret(pos, true);
+            }
+            self.request_redraw();
+            return;
+        }
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
                 if let Drag::Scrollbar { bar, grab } = self.pointer.drag {
@@ -237,9 +247,9 @@ impl App {
                 }
                 self.relayout();
                 let drawn = if right {
-                    self.terminal_dock_card(dock).w
+                    self.dock_resize_card(dock).w
                 } else {
-                    self.terminal_dock_card(dock).h
+                    self.dock_resize_card(dock).h
                 };
                 if right {
                     self.terminal.width = drawn;
@@ -530,6 +540,10 @@ impl App {
                 ..
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),
+            Drag::ExtractText => self.drag_extract_text(x, y),
+            Drag::ExtractScroll { vertical, grab } => {
+                self.drag_extract_scroll(vertical, grab, x, y)
+            }
             Drag::LogText => self.drag_log_text(x, y),
             Drag::Hex => self.drag_hex(x, y),
             Drag::MarkdownText => self.drag_markdown(x, y),
@@ -696,6 +710,9 @@ impl App {
     /// 是否需要逐帧自动滚动：正在拖选、列选择或拖动文字，鼠标位于编辑区边缘之外，且该方向仍可
     /// 滚动；拖动预览中的块时见 [`App::markdown_drag_autoscrolling`]。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
+        if self.pointer.drag == Drag::ExtractText {
+            return self.extract_drag_scrolling();
+        }
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
         }

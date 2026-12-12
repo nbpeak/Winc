@@ -172,6 +172,7 @@ pub(super) struct RunStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShellKind {
     Posix,
+    Fish,
     PowerShell,
     Cmd,
     /// `wsl.exe`：命令在发行版内由用户的 shell 执行。
@@ -183,6 +184,7 @@ fn shell_kind(program: &[u8]) -> ShellKind {
     let program = String::from_utf8_lossy(program).to_ascii_lowercase();
     let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
     match name.strip_suffix(".exe").unwrap_or(name) {
+        "fish" => ShellKind::Fish,
         "pwsh" | "powershell" => ShellKind::PowerShell,
         "cmd" => ShellKind::Cmd,
         "wsl" => ShellKind::Wsl,
@@ -197,7 +199,9 @@ fn quote(arg: &str, kind: ShellKind) -> String {
         return arg.to_owned();
     }
     match kind {
-        ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
+        ShellKind::Posix | ShellKind::Wsl | ShellKind::Fish => {
+            format!("'{}'", arg.replace('\'', r"'\''"))
+        }
         ShellKind::PowerShell => format!("'{}'", arg.replace('\'', "''")),
         ShellKind::Cmd => format!("\"{}\"", arg.replace('"', "\"\"")),
     }
@@ -248,7 +252,7 @@ fn run_launch(
     shell: Option<&str>,
     windows: bool,
     mut env: Env,
-) -> (Launch, Env) {
+) -> Result<(Launch, Env), String> {
     let dir = config
         .cwd
         .as_ref()
@@ -257,35 +261,38 @@ fn run_launch(
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
     let shell = shell.filter(|_| default_shell_applies(&dir, windows));
     let mut launch = launch(shell, dir, windows, Integration::Off);
-    let kind = launch_kind(&launch, windows);
-    let mut line = command_line(config, kind);
+    let kind = if !config.env.is_empty() && launch.program.is_none() && !windows {
+        env.iter()
+            .find(|(key, value)| key == b"SHELL" && !value.is_empty())
+            .map_or(ShellKind::Posix, |(_, shell)| shell_kind(shell))
+    } else {
+        launch_kind(&launch, windows)
+    };
+    let command = command_line(config, kind);
+    let line = environment::prepare(&config.env, kind, command.clone(), &mut env, &launch.args)?;
     let args: Vec<String> = match kind {
-        ShellKind::Posix => vec!["-i".into(), "-c".into(), line],
+        ShellKind::Posix | ShellKind::Fish => vec!["-i".into(), "-c".into(), line],
         ShellKind::PowerShell => vec!["-NoLogo".into(), "-Command".into(), line],
         ShellKind::Cmd => vec!["/C".into(), line],
         ShellKind::Wsl => {
-            for (key, value) in config.env.iter().rev() {
-                line.insert_str(0, &format!("export {key}={}; ", quote(value, kind)));
+            if config.env.is_empty() {
+                let script = r#"exec "${SHELL:-/bin/sh}" -lic "$1""#;
+                let args = ["--exec", "sh", "-c", script, "sh"];
+                args.into_iter().map(str::to_owned).chain([line]).collect()
+            } else {
+                let fish =
+                    environment::prepare(&config.env, ShellKind::Fish, command, &mut env, &[])?;
+                let script = r#"case "${SHELL##*/}" in fish) exec "$SHELL" -lic "$2";; *) exec "${SHELL:-/bin/sh}" -lic "$1";; esac"#;
+                let args = ["--exec", "sh", "-c", script, "sh"];
+                args.into_iter()
+                    .map(str::to_owned)
+                    .chain([line, fish])
+                    .collect()
             }
-            let script = r#"exec "${SHELL:-/bin/sh}" -lic "$1""#;
-            let args = ["--exec", "sh", "-c", script, "sh"];
-            args.into_iter().map(str::to_owned).chain([line]).collect()
         }
     };
     launch.args.extend(args.into_iter().map(String::into_bytes));
-    if kind != ShellKind::Wsl {
-        for (key, value) in &config.env {
-            env.retain(|(old, _)| {
-                if windows {
-                    !old.eq_ignore_ascii_case(key.as_bytes())
-                } else {
-                    old != key.as_bytes()
-                }
-            });
-            env.push((key.clone().into_bytes(), value.clone().into_bytes()));
-        }
-    }
-    (launch, env)
+    Ok((launch, env))
 }
 
 /// 记录用户同意运行 `config` 时使用的键：同一个文件中的各配置分别记录。
@@ -514,7 +521,9 @@ impl App {
         let column = (0..self.terminal.group_count())
             .find(|&at| self.terminal.group_tabs(at).iter().any(has));
         if let Some(at) = column {
+            let focus = self.focus;
             self.focus_terminal_group(at);
+            self.focus = focus;
         }
         let t = &mut self.terminal;
         let old = (t.tabs.iter().enumerate())
@@ -537,7 +546,13 @@ impl App {
         let env = environment(prompt, &super::python::TermPython::Found);
         let shell = self.config.terminal_shell.as_deref();
         let config = &entry.config;
-        let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
+        let (launch, env) = match run_launch(config, &entry.folder, shell, cfg!(windows), env) {
+            Ok(launch) => launch,
+            Err(error) => {
+                self.flash(error);
+                return;
+            }
+        };
         let banner = banner(config, launch_kind(&launch, cfg!(windows)));
         let label = self.run.label(&entry);
         self.terminal.run_queue.push(RunStart {
@@ -553,6 +568,7 @@ impl App {
 
     /// 显示终端面板并启动辅助进程。焦点留在原处，不打断正在进行的编辑。
     fn reveal_run_panel(&mut self) {
+        self.select_bottom(crate::app::workspace::bottom::Page::Terminal, false);
         self.ensure_terminal_panel_group();
         self.reveal_terminal_dock(super::Dock::Primary);
         self.set_terminal_open(true);
@@ -723,6 +739,7 @@ impl super::TerminalPanel {
     }
 }
 
+mod environment;
 mod script;
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 use super::super::touch;
 use super::*;
 use crate::app::git::panel::PanelHit;
+use crate::app::terminal::Dock;
 
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
@@ -81,6 +82,12 @@ impl App {
             return;
         }
 
+        if self.bars.extract.draft.is_some() {
+            if button == MouseButton::Left {
+                self.click_extract_options(x, y);
+            }
+            return;
+        }
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();
@@ -542,8 +549,11 @@ impl App {
                 {
                     self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
                 }
-                self.focus = Focus::Terminal;
+                if !matches!(hit, HeaderHit::Bottom(_)) {
+                    self.focus = Focus::Terminal;
+                }
                 match hit {
+                    HeaderHit::Bottom(hit) => self.press_bottom(hit),
                     HeaderHit::AuxTab(tab) => {
                         self.show_aux_tab(tab);
                         self.pointer.drag = Drag::AuxTab {
@@ -585,7 +595,6 @@ impl App {
                     HeaderHit::Maximize => self.toggle_terminal_maximized(),
                     HeaderHit::Split => self.split_terminal(),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
-                    HeaderHit::Editor => self.move_terminal_to_editor(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
                     HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
@@ -638,11 +647,17 @@ impl App {
                 let size = self.layout.git_panel.h;
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
+            Target::ExtractOutput(hit) => {
+                self.extract_output_mouse_down(hit, button, control_click)
+            }
             Target::GitPanel(hit) => self.press_git_panel(hit),
+            Target::TerminalDivider(Dock::Primary) if self.click_count(x, y) == 2 => {
+                self.reset_bottom_height();
+            }
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.dock_mut(dock).grow = None;
-                let l = self.terminal_dock_card(dock);
+                let l = self.dock_resize_card(dock);
                 let (start, size) = if self.dock_right(dock) {
                     (x, l.w)
                 } else {
@@ -665,8 +680,9 @@ impl App {
 
     /// 点在查找条上：点按钮时焦点留在原来的输入框里；点在第二行时编辑替换文字。
     fn click_search(&mut self, x: f32, y: f32) {
-        let search = self.layout.search;
-        match SearchParts::new(search).button_at(x, y) {
+        let parts = self.search_parts();
+        self.bars.extract.button_focus = None;
+        match parts.button_at(x, y) {
             Some(button) => {
                 if !matches!(self.focus, Focus::Search | Focus::Replace) {
                     self.focus = Focus::Search;
@@ -674,10 +690,12 @@ impl App {
                 self.press_search_button(button);
             }
             None => {
-                self.focus = if y >= search.y + BAR_HEIGHT {
+                self.focus = if parts.replace_field.contains(x, y) {
                     Focus::Replace
-                } else {
+                } else if parts.field.contains(x, y) {
                     Focus::Search
+                } else {
+                    return;
                 };
                 self.click_field(x, y);
             }

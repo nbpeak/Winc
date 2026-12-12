@@ -118,7 +118,11 @@ impl TerminalPanel {
     pub(crate) fn group_shown(&self, at: usize) -> bool {
         match self.groups.get(at).filter(|group| group.editor.is_some()) {
             Some(group) => group.shown,
-            None => self.dock_visible(self.group_dock(at)),
+            None => {
+                self.dock_visible(self.group_dock(at))
+                    && (self.group_dock(at) != Dock::Primary
+                        || self.panels.selected == crate::app::workspace::bottom::Page::Terminal)
+            }
         }
     }
 
@@ -626,24 +630,21 @@ impl App {
 
     /// 把当前停靠栏正在看的标签连同拆分出的终端移到另一侧面板。
     pub(in crate::app) fn move_terminal_to_other_dock(&mut self) {
-        if self.terminal_in_editor() {
-            return;
-        }
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
-            return;
-        };
-        let dock = self.terminal.group_dock(self.terminal.group_at).opposite();
-        let drop = self.terminal.last_dock_group(dock).map_or_else(
-            || GroupDrop::New(self.terminal.group_count(), dock),
-            |group| GroupDrop::Into { group, at: None },
-        );
-        self.move_terminal_tab(id, drop);
+        self.open_bottom_terminal();
+        self.flash(winc_i18n::t!("terminal-fixed-bottom"));
     }
 
     /// 把编号为 `id` 的标签（连同拆分出的终端）挪到 `drop` 处，并改用那一栏。
     ///
     /// 原来那一栏空了时去掉。
     pub(in crate::app) fn move_terminal_tab(&mut self, id: u16, drop: GroupDrop) {
+        let drop = match drop {
+            GroupDrop::New(at, _) => GroupDrop::New(at, Dock::Primary),
+            GroupDrop::Into { group, .. } if self.terminal.group_dock(group) != Dock::Primary => {
+                return;
+            }
+            other => other,
+        };
         let Some(mut from) = self.terminal.group_of(id) else {
             return;
         };
@@ -726,6 +727,9 @@ impl App {
         from: Option<usize>,
     ) -> Option<(GroupDrop, Rect)> {
         let dock = self.terminal_dock_at(x, y)?;
+        if dock != Dock::Primary {
+            return None;
+        }
         if self.overlay_covers(x, y) || self.shown_aux_tab_in(dock).is_some() {
             return None;
         }
@@ -824,6 +828,7 @@ impl App {
                 self.ensure_terminal_dock_group(dock);
             }
         }
+        self.after_bottom_page_closed(crate::app::workspace::bottom::Page::Terminal);
         if dropped {
             if self.focus.in_terminal() && !self.terminal.group_shown(self.terminal.group_at) {
                 self.focus = Focus::Editor;

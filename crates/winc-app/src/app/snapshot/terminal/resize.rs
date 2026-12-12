@@ -153,8 +153,12 @@ fn rapid_size_changes_send_only_the_final_size() {
     settle_terminal_size(&mut app);
     let start = app.terminal_size().cols;
     let toggle = |app: &mut App| {
-        app.toggle_sidebar();
-        app.relayout();
+        let width = if app.layout.window.w == SIZE.0 {
+            SIZE.0 - 200.0
+        } else {
+            SIZE.0
+        };
+        resize_window(app, width, SIZE.1);
         // 上一个尺寸重排好的一帧已经回来。
         app.terminal.tabs[0].resizing = None;
     };

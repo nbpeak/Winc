@@ -45,6 +45,12 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::Extract(_) => self.extract_command(command),
+            MenuTarget::BottomPages => {
+                if let MenuCommand::BottomPage(page) = command {
+                    self.activate_bottom(page);
+                }
+            }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
@@ -198,11 +204,6 @@ impl App {
                         self.activate_terminal_tab(index);
                         self.move_terminal_to_new_group();
                     }
-                    MenuCommand::MoveTerminalToDock(_) => {
-                        self.activate_terminal_tab(index);
-                        self.move_terminal_to_other_dock();
-                    }
-                    MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
                     MenuCommand::CloseTerminal => self.close_terminal_tab_shown(index),
                     MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
                     _ => {}
@@ -798,14 +799,11 @@ impl App {
             MenuCommand::TerminalFind => self.open_terminal_find(),
             MenuCommand::TerminalClear => self.clear_terminal(),
             MenuCommand::TerminalMaximize => self.toggle_terminal_maximized(),
-            MenuCommand::TerminalDock => self.toggle_terminal_position(),
             MenuCommand::NewTerminal => self.new_terminal_tab(),
             MenuCommand::SplitTerminal => self.split_terminal(),
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 self.move_terminal_to_new_group();
             }
-            MenuCommand::MoveTerminalToDock(_) => self.move_terminal_to_other_dock(),
-            MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
             MenuCommand::MoveTerminalToPanel => self.move_terminal_to_panel(),
             MenuCommand::CloseTerminal => self.close_terminal_pane(),
             _ => {}

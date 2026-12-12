@@ -4,6 +4,23 @@ use super::*;
 use crate::layout::PanelButton;
 
 impl App {
+    pub(super) fn git_panel_part(&self, x: f32, y: f32) -> Target {
+        use crate::app::git::panel::PanelHit;
+        if let Some(hit) = hit(&self.hits.git_panel, x, y) {
+            return Target::GitPanel(hit);
+        }
+        let log_bar = |bar| matches!(bar, Scrollbar::GitPanel | Scrollbar::LogBranches);
+        if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| log_bar(*bar)) {
+            return Target::Scrollbar(bar, grab);
+        }
+        if let Some(target) = hit(&self.hits.log, x, y) {
+            return Target::Log(target);
+        }
+        if self.log_parts().details.contains(x, y) {
+            return Target::LogText;
+        }
+        Target::GitPanel(PanelHit::Body)
+    }
     /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
     /// 时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {

@@ -88,7 +88,16 @@ fn moving_a_tab_to_a_new_group_keeps_the_terminal() {
     assert!(group_hit(&app, 0, HeaderHit::Tab(0)).is_some());
     assert!(group_hit(&app, 1, HeaderHit::Tab(0)).is_some());
     assert!(group_hit(&app, 0, HeaderHit::Hide).is_none());
-    assert!(group_hit(&app, 1, HeaderHit::Hide).is_some());
+    assert!(group_hit(&app, 1, HeaderHit::Hide).is_none());
+    assert_eq!(
+        app.terminal
+            .panels
+            .hits
+            .iter()
+            .filter(|(_, hit)| *hit == crate::app::workspace::bottom::Hit::Hide)
+            .count(),
+        1
+    );
     assert!(group_hit(&app, 0, HeaderHit::Split).is_some());
 
     // 没有新开终端；大小稳定后两个终端都按自己那一栏变窄，告诉了辅助进程。
@@ -181,6 +190,7 @@ fn a_shell_exiting_in_another_group_closes_it_there() {
 fn groups_are_kept_in_the_session() {
     let (mut app, dir, _log) = grouped("terminal-groups-session");
     move_to_group(&mut app);
+    let bottom = app.bottom_session();
     let session = app.terminal_session_with_tabs(&[]).expect("有终端");
     assert_eq!(session.tabs.len(), 2);
     assert_eq!(session.active, 1);
@@ -193,6 +203,10 @@ fn groups_are_kept_in_the_session() {
     // 测试里没有真的辅助进程：恢复时启动不了，换成记录消息的。
     app.terminal.error = None;
     let _log = app.attach_recording_helper(&dir);
+    app.restore_bottom_session(Some(&winc_config::Session {
+        bottom: Some(bottom),
+        ..Default::default()
+    }));
     app.relayout();
     paint(&mut app);
     let ids = tab_ids(&app);
@@ -245,23 +259,48 @@ fn losing_focus_cancels_a_tab_drag() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 拖到另一侧面板时保留终端会话，并收起移空的面板。
 #[test]
-fn dragging_a_terminal_tab_to_the_other_dock_keeps_its_session() {
+fn dragging_a_terminal_tab_cannot_move_it_to_the_right_auxiliary_panel() {
     use crate::app::terminal::Dock;
 
-    let (mut app, dir, _log) = grouped("terminal-groups-cross-dock");
-    app.move_terminal_to_other_dock();
+    let (mut app, dir, log) = grouped("terminal-groups-cross-dock");
+    move_to_group(&mut app);
+    app.set_outline_position(winc_config::OutlinePosition::Right);
     paint(&mut app);
-    let bottom = app.terminal_dock_card(Dock::Primary);
+    let right = app.terminal_dock_card(Dock::Other);
+    drag_tab(
+        &mut app,
+        1,
+        0,
+        (right.x + right.w / 2.0, right.y + right.h / 2.0),
+    );
+    let shells = |app: &App| {
+        tab_ids(app)
+            .into_iter()
+            .filter(|tabs| !tabs.is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shells(&app), [vec![1], vec![2]]);
+    assert!(
+        app.terminal
+            .panel_groups()
+            .filter(|&at| !app.terminal.group_tabs(at).is_empty())
+            .all(|at| app.terminal.group_dock(at) == Dock::Primary)
+    );
+    let bottom = app.terminal_group_cards()[0];
     drag_tab(
         &mut app,
         1,
         0,
         (bottom.x + bottom.w / 2.0, bottom.y + bottom.h / 2.0),
     );
-    assert_eq!(tab_ids(&app), [vec![1, 2]]);
+    assert_eq!(shells(&app), [vec![1, 2]]);
     assert!(app.terminal.primary.open);
-    assert!(!app.terminal.other.open);
+    assert!(app.terminal.other.open);
+    assert!(
+        !app.sent_to_helper(&log)
+            .iter()
+            .any(|message| matches!(message, ToHelper::Spawn { .. } | ToHelper::Close { .. }))
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

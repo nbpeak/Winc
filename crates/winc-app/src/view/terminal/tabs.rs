@@ -11,7 +11,7 @@ pub(super) fn draw_header_tabs(
     y: f32,
 ) -> (f32, Vec<(Rect, HeaderHit)>) {
     let (area, mut hits) = draw_search_tab(app, frame, area, y);
-    if app.terminal_tab_list().is_some() {
+    if app.aux_tab_shown_in_group(app.terminal.group_at) || app.terminal_tab_list().is_some() {
         return (area.x, hits);
     }
     let (x, more) = draw_horizontal(app, frame, area, y);
@@ -32,6 +32,9 @@ fn draw_search_tab(
         return (area, Vec::new());
     }
     let dock = app.terminal.group_dock(app.terminal.group_at);
+    if dock == crate::app::terminal::Dock::Primary {
+        return (area, Vec::new());
+    }
     let tabs = app.aux_tabs_in(dock);
     let p = &*app.palette;
     let shown = app.shown_aux_tab_in(dock);

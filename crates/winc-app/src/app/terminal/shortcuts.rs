@@ -13,20 +13,8 @@ impl App {
         if index < self.terminal.tabs.len() {
             self.finish_terminal_rename(true);
             self.activate_terminal_tab(index);
-            self.focus = Focus::Terminal;
             self.terminal.strip.revealed = None;
-            let dock = self.terminal.group_dock(self.terminal.group_at);
-            // 面板正显示辅助标签时换回终端，辅助标签仍留在面板中。
-            let search = self.shown_aux_tab_in(dock).is_some();
-            self.hide_aux_tab(dock);
-            let hidden = !self.terminal.dock_visible(dock);
-            if hidden {
-                self.reveal_terminal_dock(dock);
-                self.set_dock_open(dock, true);
-            }
-            if search || hidden {
-                self.relayout();
-            }
+            self.select_bottom(crate::app::workspace::bottom::Page::Terminal, true);
             self.reset_blink();
         }
     }

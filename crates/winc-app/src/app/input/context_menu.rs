@@ -95,6 +95,9 @@ pub enum MenuButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     NewFile,
+    #[doc = "提取菜单选项；0 为设置，1–4 为模式，5–7 为 CSV 格式。"]
+    Extract(u8),
+    BottomPage(crate::app::workspace::bottom::Page),
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
@@ -646,8 +649,6 @@ pub enum MenuCommand {
     TerminalClear,
     /// 终端：最大化面板（最大化时打勾）。
     TerminalMaximize,
-    /// 把终端面板停靠到另一边。
-    TerminalDock,
     NewTerminal,
     /// 标签栏「+」菜单的「新建文件」：在当前窗格新建未命名文件。
     NewUntitled,
@@ -662,10 +663,6 @@ pub enum MenuCommand {
     MoveTerminalRight,
     /// 终端：向下分栏（面板在右侧时）。
     MoveTerminalDown,
-    /// 将终端标签移到另一侧的面板。
-    MoveTerminalToDock(bool),
-    /// 把终端标签移到编辑区。
-    MoveTerminalToEditor,
     /// 把编辑区里的终端标签移回终端面板。
     MoveTerminalToPanel,
     /// 终端标签：改名字。
@@ -719,6 +716,8 @@ impl MenuCommand {
                 let rest = title.split_once(['：', ':']).map(|(_, rest)| rest);
                 rest.map_or(title, str::trim_start)
             }
+            MenuCommand::Extract(choice) => crate::app::editor::extract::choice_label(choice),
+            MenuCommand::BottomPage(page) => page.label(),
             MenuCommand::NewFile => t!("menu-new-file"),
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
@@ -806,7 +805,6 @@ impl MenuCommand {
             | MenuCommand::NewEditorTerminalShell(_)
             | MenuCommand::DefaultShell(Some(_))
             | MenuCommand::Zoom(_)
-            | MenuCommand::TerminalDock
             | MenuCommand::OpenRecentInNewWindow(_)
             | MenuCommand::NamedTheme(..) => "",
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
@@ -940,9 +938,6 @@ impl MenuCommand {
             MenuCommand::SplitTerminal => t!("cmd-split-terminal"),
             MenuCommand::MoveTerminalRight => t!("menu-terminal-move-right"),
             MenuCommand::MoveTerminalDown => t!("menu-terminal-move-down"),
-            MenuCommand::MoveTerminalToDock(true) => t!("menu-terminal-move-to-right-panel"),
-            MenuCommand::MoveTerminalToDock(false) => t!("menu-terminal-move-to-bottom-panel"),
-            MenuCommand::MoveTerminalToEditor => t!("terminal-move-to-editor"),
             MenuCommand::MoveTerminalToPanel => t!("terminal-move-to-panel"),
             MenuCommand::RenameTerminal => t!("cmd-rename-file"),
             MenuCommand::CloseTerminal => t!("menu-terminal-close"),
@@ -1153,7 +1148,6 @@ impl MenuCommand {
             MenuCommand::TerminalFind => Action::FindInTerminal,
             MenuCommand::TerminalClear => Action::ClearTerminal,
             MenuCommand::TerminalMaximize => Action::MaximizeTerminal,
-            MenuCommand::TerminalDock => Action::ToggleTerminalPosition,
             MenuCommand::NewTerminal => Action::NewTerminal,
             MenuCommand::NewUntitled => Action::NewFile,
             MenuCommand::NewEditorTerminal => Action::NewEditorTerminal,
@@ -1161,8 +1155,6 @@ impl MenuCommand {
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 Action::MoveTerminalToGroup
             }
-            MenuCommand::MoveTerminalToDock(_) => Action::MoveTerminalToOtherDock,
-            MenuCommand::MoveTerminalToEditor => Action::MoveTerminalToEditor,
             MenuCommand::MoveTerminalToPanel => Action::MoveTerminalToPanel,
             MenuCommand::RenameTerminal => Action::RenameTerminal,
             MenuCommand::CloseTerminal => Action::CloseTerminal,
@@ -1257,6 +1249,9 @@ impl MarkdownMenuLink {
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    #[doc = "提取菜单；0 为入口，1 为模式，2 为 CSV 格式。"]
+    Extract(u8),
+    BottomPages,
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

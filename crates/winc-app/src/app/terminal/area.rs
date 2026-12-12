@@ -2,7 +2,7 @@
 
 use winc_editor::DocumentId;
 
-use super::groups::{GroupDrop, TermGroup};
+use super::groups::GroupDrop;
 use super::*;
 use crate::app::workspace::panes::{PaneRects, TabDrop};
 
@@ -69,11 +69,6 @@ impl App {
             body
         };
         lifted(body)
-    }
-
-    /// 返回当前窗格中新的编辑器终端的网格大小（见 [`App::grid_size`]）。
-    fn editor_terminal_size(&self) -> Size {
-        self.grid_size(lifted(self.layout.editor))
     }
 
     /// 鼠标位于某个可见终端的内容或面板标签栏上。
@@ -227,106 +222,30 @@ impl App {
 
     /// 把正在看的面板终端移到当前编辑器窗格，shell 和拆分状态不变。
     pub(in crate::app) fn move_terminal_to_editor(&mut self) {
-        if self.terminal_in_editor() {
-            return;
-        }
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
-            return;
-        };
-        let drop = TabDrop::Into {
-            pane: self.editor.panes.focused,
-            at: None,
-        };
-        self.move_terminal_tab_to_editor(id, drop);
+        self.open_bottom_terminal();
+        self.flash(winc_i18n::t!("terminal-fixed-bottom"));
     }
 
     /// 在当前编辑器窗格新建一个终端标签，`shell` 为 `None` 时用默认 shell；不打开终端面板。
     ///
     /// 新终端排进待建的队列，辅助进程建好后从面板的栏移到编辑区（见 `App::sync_terminal`）。
     pub(in crate::app) fn new_editor_terminal(&mut self, shell: Option<String>) {
-        if !self.terminal_enabled() {
-            return;
+        if self.terminal_enabled() {
+            self.new_terminal_tab_with(Vec::new(), shell);
         }
-        if self.terminal.crashed {
-            self.restart_terminal_tab();
-        }
-        let drop = TabDrop::Into {
-            pane: self.editor.panes.focused,
-            at: None,
-        };
-        let group = self.ensure_terminal_panel_group();
-        let size = self.editor_terminal_size();
-        let t = &mut self.terminal;
-        t.want_shells.resize(t.want.len(), None);
-        t.want_shells.push(shell);
-        t.want_into.resize(t.want.len(), None);
-        t.want_into.push(None);
-        t.want_editor.resize(t.want.len(), None);
-        t.want_editor.push(Some((drop, size)));
-        t.want_groups.resize(t.want.len(), t.group_at);
-        t.want_groups.push(group);
-        t.want.push(Vec::new());
-        t.want_active = None;
-        self.start_terminal();
-        self.relayout();
-        self.request_redraw();
     }
 
     /// 把面板标签 `id` 放进指定编辑器窗格或边缘拆分目标，不发送关闭或新建 shell 的消息。
-    pub(in crate::app) fn move_terminal_tab_to_editor(&mut self, id: u16, drop: TabDrop) {
-        let Some(from) = self
-            .terminal
-            .group_of(id)
-            .filter(|&at| self.terminal.editor_at(at).is_none())
-        else {
+    pub(in crate::app) fn move_terminal_tab_to_editor(&mut self, id: u16, _drop: TabDrop) {
+        let Some(group) = self.terminal.group_of(id) else {
             return;
         };
-        self.finish_terminal_rename(true);
-        let tab = self.with_terminal_group(from, |app| {
-            let index = app.terminal.tabs.iter().position(|tab| tab.id == id)?;
-            app.blur_terminal_tab();
-            let tab = app.terminal.tabs.remove(index);
-            if app.terminal.active > index || app.terminal.active >= app.terminal.tabs.len() {
-                app.terminal.active = app.terminal.active.saturating_sub(1);
-            }
-            Some(tab)
-        });
-        let Some(tab) = tab else { return };
-        self.make_room_for_editor();
-        let index = self.editor.new_terminal(tab.label());
-        let document = self.editor.documents[index].id;
-        if self.terminal.groups.is_empty() {
-            self.terminal.groups.push(TermGroup::empty(1.0));
+        self.focus_terminal_group(group);
+        if let Some(index) = self.terminal.tabs.iter().position(|tab| tab.id == id) {
+            self.terminal.active = index;
         }
-        self.terminal.groups.push(TermGroup {
-            tabs: vec![tab],
-            editor: Some(document),
-            shown: true,
-            ..TermGroup::empty(1.0)
-        });
-        self.place_terminal_editor_document(document, drop);
-        self.tidy_terminal_groups();
-        self.activate_editor_terminal();
-        self.relayout();
-        self.remember_session();
-        self.request_redraw();
-    }
-
-    /// 把刚建的终端标签 `document` 放到 `drop` 指定的位置并切换过去：放进当前窗格时挪到指定的
-    /// 序号，其余（其他窗格、边缘拆分）与拖动文件标签相同。
-    fn place_terminal_editor_document(&mut self, document: DocumentId, drop: TabDrop) {
-        match drop {
-            TabDrop::Into { pane, at } if pane == self.editor.panes.focused => {
-                if let (Some(index), Some(at)) = (self.editor.index_of(document), at) {
-                    let to = at.min(self.editor.tab_count().saturating_sub(1));
-                    self.editor.move_document(index, to);
-                }
-                if let Some(index) = self.editor.index_of(document) {
-                    self.activate_tab(index);
-                }
-            }
-            _ => self.drop_tabs(&[document], document, drop, false),
-        }
+        self.select_bottom(crate::app::workspace::bottom::Page::Terminal, true);
+        self.flash(winc_i18n::t!("terminal-fixed-bottom"));
     }
 
     /// 将当前编辑器终端移回面板。
@@ -339,6 +258,8 @@ impl App {
             .or_else(|| self.terminal.editor_document());
         if let Some(document) = document {
             self.move_editor_terminal_to_panel(document);
+        } else {
+            self.open_bottom_terminal();
         }
     }
 
@@ -453,38 +374,7 @@ impl App {
 
     /// 面板终端拖入编辑器的目标，与文件标签使用相同的边缘拆分和标签插入位置。
     pub(crate) fn terminal_editor_drop(&self) -> Option<(TabDrop, Rect)> {
-        if !self.terminal_tab_dragged_out() {
-            return None;
-        }
-        let (x, y) = self.pointer.mouse;
-        let (pane, edge) = self.pane_drop_at((x, y))?;
-        if y < pane.editor.y {
-            let (at, marker) = self.tab_slot_at(pane, x);
-            return Some((
-                TabDrop::Into {
-                    pane: pane.id,
-                    at: Some(at),
-                },
-                marker,
-            ));
-        }
-        match edge {
-            Some((axis, before)) => Some((
-                TabDrop::Split {
-                    pane: pane.id,
-                    axis,
-                    before,
-                },
-                self.drop_area(pane.id, edge)?,
-            )),
-            None => Some((
-                TabDrop::Into {
-                    pane: pane.id,
-                    at: None,
-                },
-                pane.whole,
-            )),
-        }
+        None
     }
 
     /// 只有终端标签的拖动才能放进终端面板，文件标签继续使用编辑器的放置目标。

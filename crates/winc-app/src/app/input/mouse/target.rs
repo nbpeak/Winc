@@ -72,25 +72,6 @@ impl App {
         Some(self.git_panel_part(x, y))
     }
 
-    /// 返回 Git 面板中 (`x`, `y`) 处的部分，见 [`Self::git_panel_target`]。
-    fn git_panel_part(&self, x: f32, y: f32) -> Target {
-        use crate::app::git::panel::PanelHit;
-        if let Some(hit) = hit(&self.hits.git_panel, x, y) {
-            return Target::GitPanel(hit);
-        }
-        let log_bar = |bar| matches!(bar, Scrollbar::GitPanel | Scrollbar::LogBranches);
-        if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| log_bar(*bar)) {
-            return Target::Scrollbar(bar, grab);
-        }
-        if let Some(target) = hit(&self.hits.log, x, y) {
-            return Target::Log(target);
-        }
-        if self.log_parts().details.contains(x, y) {
-            return Target::LogText;
-        }
-        Target::GitPanel(PanelHit::Body)
-    }
-
     /// 返回顶栏范围内按客户区处理的控件矩形（逻辑像素）。
     ///
     /// 结果为布局坐标；交给窗口过程前由 `window_hit_test` 乘以界面缩放倍数。
@@ -168,7 +149,8 @@ impl App {
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
     fn touch_intercepted(&self) -> bool {
-        self.overlays.alert.is_some()
+        self.bars.extract.draft.is_some()
+            || self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
             || self.overlays.picker.open
@@ -291,7 +273,8 @@ impl App {
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
             Target::Panel(hover) => hover,
-            Target::Search => SearchParts::new(l.search)
+            Target::Search => self
+                .search_parts()
                 .button_at(x, y)
                 .map_or(Hover::None, Hover::Search),
             Target::Splitter => Hover::Splitter,
@@ -354,6 +337,7 @@ impl App {
             }
             Target::Gutter => Hover::Gutter,
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
+            Target::ExtractOutput(hit) => Hover::ExtractOutput(hit),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::SplitDivider => Hover::SplitDivider,
@@ -397,6 +381,9 @@ impl App {
     }
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
+        if self.bars.extract.draft.is_some() {
+            return Target::Blocked;
+        }
         if self.picker_chooses_form_base() {
             if let Some(target) = self.list_scrollbar_at(Scrollbar::Picker, x, y) {
                 return target;
@@ -412,6 +399,15 @@ impl App {
         if self.modal_open() {
             return Target::Blocked;
         }
+        if let Some((_, hit)) = self
+            .terminal
+            .panels
+            .hits
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+        {
+            return Target::TerminalHeader(crate::app::terminal::HeaderHit::Bottom(*hit));
+        }
         // 窗口最外圈的细边用于改变窗口大小，位于所有部件之上；窗口按钮位于顶栏右端。
         if let Some(direction) = self.resize_edge_at(x, y) {
             return Target::ResizeEdge(direction);
@@ -421,7 +417,7 @@ impl App {
         }
         // 最大化的 Git 面板盖住了编辑区：编辑区里的补全、选区工具、改动卡片和冲突按钮在面板下面，
         // 不响应；提示条、快速打开面板和查找对话框仍在面板上面。
-        let under_panel = self.git.panel.full && self.in_git_panel(x, y);
+        let under_panel = self.terminal.primary.maximized && self.terminal.primary.open;
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
@@ -503,6 +499,9 @@ impl App {
                 .unwrap_or(Target::SearchDialog(part));
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
+        if let Some(hit) = self.extract_output_hit(x, y) {
+            return Target::ExtractOutput(hit);
+        }
         if let Some(target) = self.git_panel_target(x, y) {
             return target;
         }
@@ -822,7 +821,7 @@ impl App {
     ///
     /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
-    fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
+    pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
         let grab = |pos: f32, start: f32, len: f32| {
             if (start..start + len).contains(&pos) {
                 pos - start
@@ -1213,12 +1212,17 @@ impl App {
             || matches!(
                 self.pointer.drag,
                 Drag::LogText
+                    | Drag::ExtractText
                     | Drag::MarkdownText
                     | Drag::DiffSelect { .. }
                     | Drag::DiffSelectRead { .. }
                     | Drag::DiffColumns { .. }
             )
             || matches!(target, Target::MarkdownText(None))
+            || matches!(
+                target,
+                Target::ExtractOutput(crate::app::editor::extract::OutputHit::Text)
+            )
             || (matches!(target, Target::LogText) && self.log_text_at(x, y, false).is_some());
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
@@ -1343,6 +1347,7 @@ impl App {
 /// 窗口中某一点上最上层的可交互目标，见 [`App::target_at`]。
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Target {
+    ExtractOutput(crate::app::editor::extract::OutputHit),
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
     /// 辅助栏的「搜索」标签中的部位。

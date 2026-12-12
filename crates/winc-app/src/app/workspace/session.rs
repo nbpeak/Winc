@@ -349,6 +349,7 @@ impl App {
         self.terminal.primary.motion = None;
         self.terminal.other.motion = None;
         self.restore_aux_session(session.as_ref().and_then(|s| s.aux.as_ref()));
+        self.restore_bottom_session(session.as_ref());
         let run = session
             .as_ref()
             .map(|s| (s.run.clone(), s.run_folder.clone()));
@@ -614,6 +615,7 @@ impl App {
 
         let terminal = self.terminal_session_with_tabs(&slots);
         let aux = self.aux_session();
+        let bottom = Some(self.bottom_session());
         let (run, run_folder) = self.session_run();
         let mut folders = self.extra_folders();
         let workspace = self.editor.workspace.as_ref();
@@ -677,6 +679,7 @@ impl App {
                 panes,
                 repositories,
                 aux,
+                bottom,
             });
         });
     }

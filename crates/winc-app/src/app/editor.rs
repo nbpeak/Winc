@@ -12,6 +12,7 @@ pub(super) mod conflict;
 pub(super) mod cursors;
 pub(crate) mod definition;
 pub(super) mod editing;
+pub(crate) mod extract;
 pub(super) mod find;
 pub(super) mod folding;
 pub(super) mod format;
@@ -49,6 +50,7 @@ pub(crate) struct EditorCaches {
 
 /// 编辑区顶部的输入条：查找条与跳转条。
 pub(crate) struct InputBars {
+    pub extract: extract::State,
     /// 当前查找的内容、各文档里已找到的匹配和替换状态。
     pub search: Search,
     /// 查找条的界面状态。

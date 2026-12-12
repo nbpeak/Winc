@@ -66,18 +66,6 @@ impl App {
             } else {
                 t!("menu-git-unstage")
             }),
-            MenuCommand::TerminalDock => {
-                let title = if self.terminal_group_right() {
-                    t!("terminal-dock-bottom")
-                } else {
-                    t!("terminal-dock-right")
-                };
-                MenuLabel {
-                    title: title.to_owned(),
-                    subtitle: None,
-                    tooltip: None,
-                }
-            }
             MenuCommand::NewTerminalShell(i) | MenuCommand::NewEditorTerminalShell(i) => {
                 let shell = self.terminal_shell_list().into_iter().nth(i);
                 MenuLabel {

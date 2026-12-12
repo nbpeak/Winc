@@ -13,6 +13,7 @@ winc-backend.workspace = true
 winc-core.workspace = true
 memchr.workspace = true
 regex.workspace = true
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-case"] }
 fancy-regex.workspace = true
 ignore.workspace = true
 encoding_rs.workspace = true

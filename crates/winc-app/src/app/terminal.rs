@@ -65,7 +65,7 @@ pub(crate) use tab::{SETTLE, TabEnd, TabMark, TermSplit, TermTab, ViewRow};
 pub(crate) use tab::{Selection, Unit};
 
 /// 面板在下面时的默认高度（逻辑像素，含标签栏）。
-pub(crate) const DEFAULT_HEIGHT: f32 = 242.0;
+pub(crate) const DEFAULT_HEIGHT: f32 = crate::app::workspace::bottom::DEFAULT_HEIGHT;
 /// 面板在下面时的最矮高度（逻辑像素，含标签栏）：标签栏加几行。
 pub(crate) const MIN_HEIGHT: f32 = 96.0;
 /// 在下面拖高面板时给编辑区至少留的高度（逻辑像素）。
@@ -93,8 +93,6 @@ const RESIZE_WAIT: Duration = Duration::from_millis(100);
 /// 拖动分隔条、调整窗口时大小每帧都在变：每发一次，辅助进程重排回滚缓冲、shell 重画提示符，
 /// 中途的画面会闪烁。期间不发，停下后只重排一次；时长长于拖动中两次移动的间隔，停手后不显得迟缓。
 pub(in crate::app) const RESIZE_SETTLE: Duration = Duration::from_millis(150);
-/// 换位置的动画总时长（360 ms）：前一半在原来的位置收起，后一半在新位置出来。
-const MOVE_ANIMATION: Duration = Duration::from_millis(360);
 /// 一次向辅助进程要多少行历史（行）：整份回滚缓冲可以设到一百万行，一次要会超出单条消息的
 /// 长度上限，因此分段要。
 const REQUEST_LINES: u64 = 10_000;
@@ -122,6 +120,7 @@ enum Request {
 /// 标签栏上可以点的东西，画的时候记下位置（[`TerminalPanel::hits`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderHit {
+    Bottom(crate::app::workspace::bottom::Hit),
     /// 第几个标签。
     Tab(usize),
     /// 第几个标签的关闭按钮。
@@ -150,8 +149,6 @@ pub(crate) enum HeaderHit {
     Position,
     /// 最大化面板，或者还原（⌘⇧↩）。
     Maximize,
-    /// 把当前终端移到编辑器标签。
-    Editor,
     /// 把编辑器终端移回面板。
     Panel,
     /// 拆分当前的终端（见 `App::split_terminal`）。
@@ -179,14 +176,7 @@ pub(crate) struct PanelMotion {
 /// 终端面板的状态。
 #[derive(Default)]
 pub(crate) struct TerminalPanel {
-    /// 默认位置的停靠面板状态。
-    pub primary: DockState,
-    /// 默认位置另一侧的停靠面板状态。
-    pub other: DockState,
-    /// 面板在编辑区下面时的高度（逻辑像素，含标签栏）。0 表示还没打开过，用默认值。
-    pub height: f32,
-    /// 面板在编辑区右边时的宽度（逻辑像素）。0 表示还没拖过，用默认值。
-    pub width: f32,
+    pub panels: crate::app::workspace::bottom::PanelState,
     /// 测试里没有窗口、没有时钟：设置后面板的动画都停在这一时刻。
     #[cfg(test)]
     pub frozen: Option<Duration>,
@@ -273,6 +263,19 @@ pub(crate) struct TerminalPanel {
     pub pending_notice: Option<String>,
     /// 标签栏的动画和拖动。
     pub strip: strip::Strip,
+}
+
+impl std::ops::Deref for TerminalPanel {
+    type Target = crate::app::workspace::bottom::PanelState;
+    fn deref(&self) -> &Self::Target {
+        &self.panels
+    }
+}
+
+impl std::ops::DerefMut for TerminalPanel {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.panels
+    }
 }
 
 impl TerminalPanel {
@@ -536,7 +539,7 @@ impl App {
     /// 面板外时把焦点放进去。
     pub(super) fn toggle_terminal(&mut self) {
         let in_terminal = self.focus.in_terminal();
-        if !self.terminal.primary.open || !self.terminal.dock_visible(Dock::Primary) {
+        if !self.bottom_shown(crate::app::workspace::bottom::Page::Terminal) {
             self.open_terminal_panel();
         } else if in_terminal
             && self.terminal.group_dock(self.terminal.group_at) == Dock::Primary
@@ -553,6 +556,14 @@ impl App {
 
     /// 打开面板、焦点放进去；还没有标签时开一个。
     fn open_terminal_panel(&mut self) {
+        self.open_bottom_terminal();
+    }
+
+    pub(in crate::app) fn open_bottom_terminal(&mut self) {
+        if !self.terminal_enabled() {
+            return;
+        }
+        self.select_bottom(crate::app::workspace::bottom::Page::Terminal, false);
         self.hide_aux_tab(Dock::Primary);
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
@@ -570,7 +581,10 @@ impl App {
             t.want_active = None;
         }
         self.focus = Focus::Terminal;
-        self.start_terminal();
+        if self.terminal.tab_count() == 0 || !self.terminal.want.is_empty() {
+            self.start_terminal();
+        }
+        self.terminal_activated();
     }
 
     /// 换目录或关闭目录时关掉所有终端标签，挂断其中的 shell，不确认、不收起面板；最近的输出
@@ -632,7 +646,9 @@ impl App {
                 }
                 self.restore_terminal(session);
             }
-            None if self.terminal.primary.open && self.terminal.tab_count() == 0 => {
+            None if self.bottom_shown(crate::app::workspace::bottom::Page::Terminal)
+                && self.terminal.tab_count() == 0 =>
+            {
                 self.terminal.want.push(Vec::new());
                 self.start_terminal();
             }
@@ -755,6 +771,10 @@ impl App {
 
     /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。
     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
+        if !self.terminal_enabled() {
+            return;
+        }
+        self.select_bottom(crate::app::workspace::bottom::Page::Terminal, false);
         // 辅助进程退出了：先恢复原有标签，否则新标签会被当作已退出的标签显示。
         if self.terminal.crashed {
             self.restart_terminal_tab();
@@ -941,7 +961,7 @@ impl App {
         if gone {
             self.tidy_terminal_groups();
         }
-        if last {
+        if last && self.focus.in_terminal() {
             self.focus = Focus::Editor;
         }
         self.terminal_activated();
@@ -1047,7 +1067,7 @@ impl App {
     }
 
     /// 要离开正在看的标签：告诉里面的程序失去了焦点（开了焦点上报时），否则它一直以为自己在前台。
-    fn blur_terminal_tab(&mut self) {
+    pub(in crate::app) fn blur_terminal_tab(&mut self) {
         let t = &mut self.terminal;
         if !std::mem::take(&mut t.focus_sent) {
             return;
@@ -1073,7 +1093,8 @@ impl App {
             && self.terminal.group_shown(self.terminal.group_at);
         let t = &mut self.terminal;
         let shown = t.group_shown(t.group_at);
-        let primary = t.dock_visible(Dock::Primary);
+        let primary = t.dock_visible(Dock::Primary)
+            && t.panels.selected == crate::app::workspace::bottom::Page::Terminal;
         let other = t.dock_visible(Dock::Other);
         if let Some(client) = &t.client {
             for (at, group) in t.groups.iter_mut().enumerate() {

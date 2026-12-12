@@ -513,6 +513,7 @@ fn malformed_json_does_not_panic() {
 #[test]
 fn round_trips_through_json() {
     let config = Config {
+        extract: Some(ExtractRules::default()),
         editor_font: Some("Menlo".to_string()),
         editor_size: Some(14.0),
         editor_line_height: Some(1.6),

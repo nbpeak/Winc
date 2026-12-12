@@ -105,6 +105,11 @@ impl App {
             return;
         }
 
+        if self.extract_output_hit(x, y).is_some() {
+            self.focus = Focus::ExtractOutput;
+            self.open_context_menu(MenuTarget::Extract(3), (x, y));
+            return;
+        }
         // 正在输入名字时点击了右键：先提交名字，与点击其他位置时相同。
         if self.panels.name_input.is_some()
             && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
@@ -399,8 +404,17 @@ impl App {
     /// 右键点在终端的标签上：它成为正在看的标签，返回它的编号。
     fn aux_tab_context_target(&self, x: f32, y: f32) -> Option<crate::app::AuxTab> {
         use crate::app::terminal::HeaderHit;
-        match crate::layout::hit(self.terminal_hits_at(x, y), x, y)? {
+        let shared = crate::layout::hit(&self.terminal.panels.hits, x, y).map(HeaderHit::Bottom);
+        match shared.or_else(|| crate::layout::hit(self.terminal_hits_at(x, y), x, y))? {
             HeaderHit::AuxTab(tab) | HeaderHit::AuxClose(tab) => Some(tab),
+            HeaderHit::Bottom(
+                crate::app::workspace::bottom::Hit::Page(crate::app::workspace::bottom::Page::Aux(
+                    tab,
+                ))
+                | crate::app::workspace::bottom::Hit::Close(
+                    crate::app::workspace::bottom::Page::Aux(tab),
+                ),
+            ) => Some(tab),
             _ => None,
         }
     }
@@ -819,11 +833,6 @@ impl App {
                     move_group_command(self.terminal_group_right()),
                     self.terminal_movable_to_group(),
                 ),
-                MenuEntry::Item(
-                    MenuCommand::MoveTerminalToDock(!self.terminal_group_right()),
-                    true,
-                ),
-                MenuEntry::Item(MenuCommand::MoveTerminalToEditor, true),
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::CloseTerminal, true),
                 MenuEntry::Item(
@@ -844,43 +853,7 @@ impl App {
                     self.terminal_group_right(),
                     self.terminal_movable_to_group(),
                 );
-                let mut menu =
-                    terminal_menu(tab.selection_range().is_some(), running, block, group);
-                if self.terminal.editor_at(self.terminal.group_at).is_some() {
-                    menu.retain(|entry| {
-                        !matches!(
-                            entry,
-                            MenuEntry::Item(
-                                MenuCommand::TerminalMaximize | MenuCommand::TerminalDock,
-                                _
-                            )
-                        )
-                    });
-                    menu.dedup_by(|a, b| {
-                        matches!((a, b), (MenuEntry::Separator, MenuEntry::Separator))
-                    });
-                    for entry in &mut menu {
-                        if let MenuEntry::Item(MenuCommand::MoveTerminalToEditor, _) = entry {
-                            *entry = MenuEntry::Item(MenuCommand::MoveTerminalToPanel, true);
-                        }
-                    }
-                } else {
-                    // 两侧面板都在用时只移动单个终端，不再提供整个面板换位置。
-                    if self.terminal.other_dock_in_use() {
-                        menu.retain(|entry| {
-                            !matches!(entry, MenuEntry::Item(MenuCommand::TerminalDock, _))
-                        });
-                    }
-                    if let Some(at) = menu.iter().position(|entry| {
-                        matches!(entry, MenuEntry::Item(MenuCommand::MoveTerminalToEditor, _))
-                    }) {
-                        menu.insert(
-                            at,
-                            MenuEntry::Item(MenuCommand::MoveTerminalToDock(!group.0), true),
-                        );
-                    }
-                }
-                menu
+                terminal_menu(tab.selection_range().is_some(), running, block, group)
             }
             &MenuTarget::Diff(id, right) => {
                 if self.editor.active().map(|d| d.id) != Some(id) {
@@ -1124,6 +1097,24 @@ impl App {
                 .map(|&action| MenuEntry::Item(MenuCommand::RebaseAction(action), true))
                 .collect(),
             // 以 `-` 开头的远程名不能推送，不列出。
+            MenuTarget::BottomPages => self
+                .bottom_pages()
+                .into_iter()
+                .map(|page| MenuEntry::Item(MenuCommand::BottomPage(page), true))
+                .collect(),
+            MenuTarget::Extract(group) => (match group {
+                1 => 1..5,
+                2 => 5..8,
+                3 => 20..25,
+                _ => 0..1,
+            })
+            .map(|choice| {
+                MenuEntry::Item(
+                    MenuCommand::Extract(choice),
+                    self.extract_output_enabled(choice),
+                )
+            })
+            .collect(),
             MenuTarget::FormRemote => (self.git.remotes.iter().enumerate())
                 .filter(|(_, remote)| !remote.starts_with('-'))
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::FormRemote(i), true))

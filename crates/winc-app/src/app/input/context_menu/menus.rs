@@ -691,12 +691,10 @@ pub fn terminal_menu(
         Item(TerminalClear, running),
         Separator,
         Item(TerminalMaximize, true),
-        Item(TerminalDock, true),
         Separator,
         Item(NewTerminal, true),
         Item(SplitTerminal, running),
         Item(move_group_command(group.0), group.1),
-        Item(MoveTerminalToEditor, true),
         Item(CloseTerminal, true),
     ]);
     menu
@@ -904,8 +902,8 @@ pub fn background_menu() -> Vec<MenuEntry> {
 
 /// 返回终端「位置」菜单的菜单项：底部、右侧，当前的选择打勾。
 pub fn terminal_position_menu() -> Vec<MenuEntry> {
-    [false, true]
-        .map(|right| MenuEntry::Item(MenuCommand::TerminalPosition(right), true))
+    [false]
+        .map(|right| MenuEntry::Item(MenuCommand::TerminalPosition(right), false))
         .into()
 }
 

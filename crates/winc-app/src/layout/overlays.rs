@@ -20,6 +20,10 @@ pub enum SearchButton {
     Next,
     /// 只显示有匹配的行。
     Filter,
+    #[doc = "直接提取；执行期间取消当前提取。"]
+    Extract,
+    #[doc = "打开提取菜单。"]
+    ExtractArrow,
     /// 关闭查找条。
     Close,
     /// 替换当前匹配。
@@ -56,6 +60,8 @@ impl SearchButton {
             .label(Os::CURRENT)
         };
         match self {
+            SearchButton::Extract => t!("editor-extract").into(),
+            SearchButton::ExtractArrow => t!("editor-extract-options").into(),
             SearchButton::Expand => t!("workspace-find-toggle-replace").to_owned(),
             SearchButton::Case => {
                 with_key(t!("workspace-find-match-case"), Some(Action::ToggleCase))
@@ -195,6 +201,12 @@ pub const SEARCH_WIDTH: f32 = 488.0;
 /// 展开时有第二行：替换文字、「替换」「全部替换」两个按钮。收起时第二行的部件尺寸为 0。
 #[derive(Debug, Clone, Copy)]
 pub struct SearchParts {
+    pub height: f32,
+    pub status: Rect,
+    #[doc = "提取主按钮的独立区域。"]
+    pub extract: Rect,
+    #[doc = "提取下拉箭头的独立区域。"]
+    pub extract_arrow: Rect,
     /// 展开或收起替换的按钮。
     pub expand: Rect,
     /// 查找文字和匹配计数所在的区域。
@@ -224,50 +236,102 @@ pub struct SearchParts {
 }
 
 impl SearchParts {
-    /// 根据查找条的矩形 `bar` 计算各部件的位置；`bar` 高度超过一行时才有第二行的部件。
-    pub fn new(bar: Rect) -> SearchParts {
+    pub fn new(bar: Rect, extract_width: f32, replacing: bool, status: bool) -> SearchParts {
         const B: f32 = BUTTON_SMALL;
-
+        let extract_width = extract_width.max(B);
+        let tools_width = 3.0 * TOGGLE_W + 3.0 * B + extract_width + B + 4.0 * BUTTON_GAP + 16.0;
+        let field_x = bar.x + 36.0;
         let y = bar.y + (BAR_HEIGHT - B) / 2.0;
         let expand = Rect::new(bar.x + 6.0, y, B, B);
         let close = Rect::new(bar.right() - 6.0 - B, y, B, B);
-        let filter = Rect::new(close.x - BUTTON_GAP - B, y, B, B);
-        let next = Rect::new(filter.x - BUTTON_GAP - B, y, B, B);
-        let prev = Rect::new(next.x - BUTTON_GAP - B, y, B, B);
-        let divider = Rect::new(prev.x - 6.0, bar.y + 10.0, 1.0, BAR_HEIGHT - 20.0);
-        let regex_toggle = Rect::new(divider.x - 5.0 - TOGGLE_W, y, TOGGLE_W, B);
-        let word_toggle = Rect::new(regex_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
-        let case_toggle = Rect::new(word_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
-        let field_x = expand.right() + 6.0;
+        let tools_x = close.x - BUTTON_GAP - tools_width;
+        let compact = tools_x - 8.0 - field_x < 160.0;
         let field = Rect::new(
             field_x,
             bar.y,
-            (case_toggle.x - 8.0 - field_x).max(0.0),
+            ((if compact { close.x } else { tools_x }) - 8.0 - field_x).max(0.0),
             BAR_HEIGHT,
         );
-
-        // 第二行的两个图标按钮在「只显示匹配的行」「关闭」正下方。
-        let (replace_field, replace_one, replace_all) = if bar.h > BAR_HEIGHT + 1.0 {
-            let y = bar.y + BAR_HEIGHT + (BAR_HEIGHT - B) / 2.0;
-            let all = Rect::new(close.x, y, B, B);
-            let one = Rect::new(filter.x, y, B, B);
-            let y = bar.y + BAR_HEIGHT;
-            let field = Rect::new(field_x, y, (one.x - 8.0 - field_x).max(0.0), BAR_HEIGHT);
+        let left = if compact {
+            if bar.w - 42.0 >= 3.0 * TOGGLE_W + 2.0 * BUTTON_GAP {
+                field_x
+            } else {
+                bar.x + 6.0
+            }
+        } else {
+            tools_x
+        };
+        let right = if compact {
+            bar.right() - 6.0
+        } else {
+            close.x - BUTTON_GAP
+        };
+        let mut x = left;
+        let mut row = usize::from(compact);
+        let mut group = |widths: &[f32], gap: f32, before: f32| {
+            let width = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+            if compact && x > left && x + before + width > right {
+                x = left;
+                row += 1;
+            } else if x > left {
+                x += before;
+            }
+            let mut rects = Vec::with_capacity(widths.len());
+            for &width in widths {
+                if compact && x > left && x + width > right {
+                    x = left;
+                    row += 1;
+                }
+                let width = width.min((right - left).max(0.0));
+                rects.push(Rect::new(x, y + row as f32 * BAR_HEIGHT, width, B));
+                x += width + gap;
+            }
+            x -= gap;
+            rects
+        };
+        let toggles = group(&[TOGGLE_W; 3], BUTTON_GAP, 0.0);
+        let steps = group(&[B; 3], BUTTON_GAP, 12.0);
+        let extract = group(&[extract_width, B], 0.0, 4.0);
+        let divider = if toggles[2].y == steps[0].y {
+            Rect::new(steps[0].x - 6.0, steps[0].y + 2.0, 1.0, B - 4.0)
+        } else {
+            Rect::default()
+        };
+        let mut rows = row + 1;
+        let (replace_field, replace_one, replace_all) = if replacing {
+            let top = bar.y + rows as f32 * BAR_HEIGHT;
+            rows += 1;
+            let one = Rect::new(close.x - BUTTON_GAP - B, top + 6.0, B, B);
+            let all = Rect::new(close.x, top + 6.0, B, B);
+            let field = Rect::new(field_x, top, (one.x - 8.0 - field_x).max(0.0), BAR_HEIGHT);
             (field, one, all)
         } else {
             Default::default()
         };
-
+        let status = if status {
+            Rect::new(
+                field_x,
+                bar.y + rows as f32 * BAR_HEIGHT,
+                (bar.right() - 6.0 - field_x).max(0.0),
+                B,
+            )
+        } else {
+            Rect::default()
+        };
         SearchParts {
+            height: rows as f32 * BAR_HEIGHT + status.h,
+            status,
+            extract: extract[0],
+            extract_arrow: extract[1],
             expand,
             field,
-            case_toggle,
-            word_toggle,
-            regex_toggle,
+            case_toggle: toggles[0],
+            word_toggle: toggles[1],
+            regex_toggle: toggles[2],
             divider,
-            prev,
-            next,
-            filter,
+            prev: steps[0],
+            next: steps[1],
+            filter: steps[2],
             close,
             replace_field,
             replace_one,
@@ -278,6 +342,8 @@ impl SearchParts {
     /// 返回 `button` 的位置；收起替换时第二行按钮的尺寸为 0。
     pub fn rect(&self, button: SearchButton) -> Rect {
         match button {
+            SearchButton::Extract => self.extract,
+            SearchButton::ExtractArrow => self.extract_arrow,
             SearchButton::Expand => self.expand,
             SearchButton::Case => self.case_toggle,
             SearchButton::Word => self.word_toggle,
@@ -294,6 +360,8 @@ impl SearchParts {
     /// 返回 `(x, y)` 处的按钮；没有按钮时返回 `None`。
     pub fn button_at(&self, x: f32, y: f32) -> Option<SearchButton> {
         [
+            (self.extract, SearchButton::Extract),
+            (self.extract_arrow, SearchButton::ExtractArrow),
             (self.expand, SearchButton::Expand),
             (self.case_toggle, SearchButton::Case),
             (self.word_toggle, SearchButton::Word),

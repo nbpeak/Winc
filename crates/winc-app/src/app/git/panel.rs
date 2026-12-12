@@ -11,17 +11,12 @@ use winc_editor::git::log::LogView;
 use winc_editor::{Document, DocumentId, Editor};
 
 use crate::app::scroll::set_scroll_line;
-use crate::app::{App, Clock, Focus};
-use crate::theme::{ISLAND_GAP, ISLAND_MARGIN};
+use crate::app::workspace::bottom::{MIN_HEIGHT, Page};
+use crate::app::{App, Focus};
+use crate::theme::ISLAND_GAP;
 
 /// 面板标题行的高度（逻辑像素）：与终端面板的标题行相同，容纳 24 像素高的按钮。
 pub(crate) const PANEL_HEADER: f32 = 32.0;
-/// 面板默认的高度（逻辑像素）。
-///
-/// 取自调参：提交列表露出约十二行，详情一栏能显示说明和前几个改动的文件。
-const DEFAULT_HEIGHT: f32 = 340.0;
-/// 面板最矮的高度（逻辑像素）：标题行、日志的标题栏再加约五行提交。
-pub(crate) const MIN_HEIGHT: f32 = 200.0;
 /// 面板打开时编辑区至少保留的高度（逻辑像素），与终端面板相同。
 const EDITOR_MIN: f32 = crate::app::terminal::EDITOR_MIN;
 
@@ -34,10 +29,6 @@ pub enum PanelHit {
     Close(usize),
     /// 「移至编辑区」：全部日志改为编辑区的标签。
     ToEditor,
-    /// 最大化或还原。
-    Maximize,
-    /// 隐藏面板。
-    Hide,
     /// 面板上沿与编辑区之间的间距：上下拖动改变高度，双击恢复默认高度。
     Divider,
     /// 面板中没有点到其他东西的位置：焦点放进面板。
@@ -57,14 +48,6 @@ pub(crate) struct GitPanel {
     pub(crate) docs: Vec<Document>,
     /// 显示的是第几个日志（`docs` 的下标）。
     pub(crate) at: usize,
-    /// 面板是否显示。
-    pub(crate) open: bool,
-    /// 拖动后的高度（逻辑像素）；`None` 是默认高度。
-    pub(crate) height: Option<f32>,
-    /// 是否最大化：铺满顶栏以下的部分，盖在侧栏和编辑区上面。
-    pub(crate) full: bool,
-    /// 显示、隐藏的过渡：开始时露出的比例（0 到 1）和时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<(f32, Clock)>,
 }
 
 impl Default for GitPanel {
@@ -74,22 +57,11 @@ impl Default for GitPanel {
             moved: false,
             docs: Vec::new(),
             at: 0,
-            open: false,
-            height: None,
-            full: false,
-            motion: None,
         }
     }
 }
 
 impl GitPanel {
-    /// 面板露出的比例：0 是隐藏，1 是完全显示，过渡中按时钟插值。
-    pub(crate) fn share(&self) -> f32 {
-        let target = f32::from(u8::from(self.open));
-        self.motion
-            .map_or(target, |(from, clock)| clock.between(from, target))
-    }
-
     /// 显示的日志文档。
     fn current(&self) -> Option<&Document> {
         self.docs.get(self.at)
@@ -131,7 +103,10 @@ impl App {
     /// 面板是否显示着日志：面板模式、面板打开且有日志。
     pub(crate) fn git_panel_shown(&self) -> bool {
         let panel = &self.git.panel;
-        panel.docked && panel.open && !panel.docs.is_empty() && self.layout.git_panel.h > 0.0
+        panel.docked
+            && self.bottom_shown(Page::Git)
+            && !panel.docs.is_empty()
+            && self.layout.git_panel.h > 0.0
     }
 
     /// (`x`, `y`) 是否在显示着的 Git 面板中（不含上沿的间距）。
@@ -244,7 +219,7 @@ impl App {
     /// 面板模式下的「Git：显示日志」：面板没有日志时打开日志；焦点已在面板上时隐藏面板，否则
     /// 显示面板并把焦点放进去。
     pub(in crate::app) fn toggle_git_panel(&mut self) {
-        if self.git.panel.open && self.focus == Focus::GitPanel {
+        if self.bottom_shown(Page::Git) && self.focus == Focus::GitPanel {
             self.hide_git_panel();
             return;
         }
@@ -271,23 +246,17 @@ impl App {
     /// 显示时提交视图中的提交历史一组随之收起（完整的日志已在眼前），隐藏时恢复，见
     /// [`App::fold_history_for_panel`]。
     fn set_git_panel_open(&mut self, open: bool) {
-        if open == self.git.panel.open {
-            return;
+        if open {
+            self.select_bottom(Page::Git, false);
+        } else if self.bottom_selected() == Page::Git {
+            self.hide_bottom();
         }
-        let from = self.git.panel.share();
-        self.git.panel.open = open;
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
-        self.git.panel.motion = clock.map(|clock| (from, clock));
         self.fold_history_for_panel(open);
     }
 
     /// 隐藏面板；日志仍然保留，再次显示时原样出现。焦点在面板上时回到编辑区。
     pub(in crate::app) fn hide_git_panel(&mut self) {
         self.set_git_panel_open(false);
-        // 最大化的面板直接收起：先还原再滑下去会多一次跳动。
-        if std::mem::take(&mut self.git.panel.full) {
-            self.git.panel.motion = None;
-        }
         if matches!(
             self.focus,
             Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
@@ -311,7 +280,7 @@ impl App {
             panel.at = panel.at.saturating_sub(1);
         }
         if panel.docs.is_empty() {
-            self.hide_git_panel();
+            self.after_bottom_page_closed(Page::Git);
             self.settle_log_placement();
         }
         // 关掉的是显示着的日志：筛选输入框换成之后显示的日志的筛选文字。
@@ -343,9 +312,7 @@ impl App {
             self.git.log.forget(doc.id);
         }
         self.git.panel.at = 0;
-        self.git.panel.open = false;
-        self.git.panel.motion = None;
-        self.git.panel.full = false;
+        self.after_bottom_page_closed(Page::Git);
         self.settle_log_placement();
     }
 
@@ -402,12 +369,9 @@ impl App {
     pub(in crate::app) fn move_logs_to_editor(&mut self) {
         let shown = self.git.panel.current().map(|d| d.id);
         let docs = std::mem::take(&mut self.git.panel.docs);
-        self.set_git_panel_open(false);
-        // 日志已经移走，面板没有东西可画：不做收起的过渡。
+        self.after_bottom_page_closed(Page::Git);
         let panel = &mut self.git.panel;
         panel.docked = false;
-        panel.motion = None;
-        panel.full = false;
         panel.at = 0;
         for doc in docs {
             self.editor.insert_document(doc);
@@ -484,7 +448,7 @@ impl App {
 
     /// 状态栏的 Git 面板开关：面板显示着时隐藏，否则显示并把焦点放进去（没有日志时打开日志）。
     pub(in crate::app) fn click_git_panel_button(&mut self) {
-        if self.git.panel.open {
+        if self.bottom_shown(Page::Git) {
             self.hide_git_panel();
         } else {
             self.focus = Focus::GitPanel;
@@ -506,8 +470,6 @@ impl App {
                 self.move_logs_to_panel(true);
                 self.note_log_move();
             }
-            PanelHit::Maximize => self.toggle_git_panel_full(),
-            PanelHit::Hide => self.hide_git_panel(),
             PanelHit::Body => self.focus = Focus::GitPanel,
             PanelHit::Divider => {}
         }
@@ -533,29 +495,20 @@ impl App {
         self.clamp_log_scroll();
     }
 
-    /// 最大化或还原面板。
-    pub(in crate::app) fn toggle_git_panel_full(&mut self) {
-        self.git.panel.full = !self.git.panel.full;
-        self.relayout();
-        self.request_redraw();
-    }
-
     /// 拖动面板上沿：把面板的高度改为 `wanted`（逻辑像素），限制在最矮和编辑区最少保留的高度
     /// 之间；记录的高度与排出的高度一致。
     pub(in crate::app) fn drag_git_panel(&mut self, wanted: f32) {
         let panel = self.layout.git_panel;
         let room = panel.bottom() - self.layout.editor.y - EDITOR_MIN - ISLAND_GAP;
         let h = wanted.clamp(MIN_HEIGHT, room.max(MIN_HEIGHT));
-        self.git.panel.height = Some(h.round());
+        self.terminal.height = h.round();
         self.relayout();
         self.request_redraw();
     }
 
     /// 恢复面板的默认高度。
     pub(in crate::app) fn reset_git_panel_height(&mut self) {
-        self.git.panel.height = None;
-        self.relayout();
-        self.request_redraw();
+        self.reset_bottom_height();
     }
 
     /// 排版时放置面板：占窗口底部的整个宽度（侧栏和编辑区下方），侧栏和编辑区随之变矮；最大化
@@ -564,47 +517,6 @@ impl App {
     ///
     /// 在排好侧栏和编辑区之后、放置终端面板之前调用：终端面板从变矮的编辑区中划出。
     pub(in crate::app) fn place_git_panel(&mut self) {
-        let share = self.git.panel.share();
-        let shown = {
-            let panel = &self.git.panel;
-            panel.docked && share > 0.0 && !panel.docs.is_empty()
-        };
-        let full = self.git.panel.full;
-        let height = self.git.panel.height.unwrap_or(DEFAULT_HEIGHT);
-        let l = &mut self.layout;
-        l.git_panel = Rect::default();
-        l.git_divider = Rect::default();
-        if !shown {
-            return;
-        }
-        // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `ISLAND_MARGIN`。
-        let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
-        let bottom = l.editor.bottom();
-        if full {
-            let top = l.top_bar.bottom();
-            l.git_panel = Rect::new(left, top, right - left, bottom - top);
-            return;
-        }
-        let room = l.editor.h - EDITOR_MIN - ISLAND_GAP;
-        if room < MIN_HEIGHT {
-            return;
-        }
-        let h = height.clamp(MIN_HEIGHT, room);
-        let cut = ((h + ISLAND_GAP) * share).round();
-        for rect in [
-            &mut l.editor,
-            &mut l.gutter,
-            &mut l.text,
-            &mut l.sidebar,
-            &mut l.tree,
-            &mut l.splitter,
-        ] {
-            rect.h = (rect.h - cut).max(0.0);
-        }
-        l.git_panel = Rect::new(left, bottom - cut + ISLAND_GAP, right - left, h);
-        // 过渡中上沿不能拖。
-        if share >= 1.0 {
-            l.git_divider = Rect::new(left, bottom - cut, right - left, ISLAND_GAP);
-        }
+        self.place_bottom();
     }
 }

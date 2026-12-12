@@ -1,6 +1,7 @@
 ## Problems found while reading the configuration file.
 
 config-read-failed = Couldn’t read the configuration file ({ $error }); using default settings
+config-extract-invalid = { $name } 的提取设置无效，已保留默认值
 config-invalid-json = The configuration file isn’t valid JSON; using default settings
 config-root-not-object = The top level of the configuration file should be an object; using default settings
 config-unknown-key = Unknown setting { $key }; ignored

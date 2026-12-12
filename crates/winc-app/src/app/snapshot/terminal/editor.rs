@@ -386,7 +386,7 @@ fn terminal_tabs_grow_shrink_and_reorder_by_dragging() {
 #[test]
 fn the_terminal_menu_maximizes_and_the_options_apply() {
     use crate::app::input::context_menu::MenuEntry;
-    use crate::app::terminal::{DEFAULT_HEIGHT, EDITOR_MIN_WIDTH};
+    use crate::app::terminal::DEFAULT_HEIGHT;
     use crate::keymap::Action;
 
     let dir = sample_folder("terminal-menu");
@@ -420,62 +420,30 @@ fn the_terminal_menu_maximizes_and_the_options_apply() {
             .is_some_and(|t| t.contains("echo hi"))
     );
 
-    // 菜单里切换停靠位置，文字说的是切换后的位置。
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalDock).title,
-        winc_i18n::t!("terminal-dock-right")
-    );
-    right_click(&mut app);
-    app.run_menu_command(MenuCommand::TerminalDock);
-    assert_eq!(app.config.terminal_right, Some(true));
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalDock).title,
-        winc_i18n::t!("terminal-dock-bottom")
-    );
-    app.toggle_terminal_position();
-    app.terminal.primary.motion = None;
-    app.relayout();
-
-    // 最大化：面板铺满编辑区一栏（连同顶栏那一行），编辑区和标签栏不占地方；焦点进面板，
-    // 随现场保存；再来一次还原。
-    let l = app.layout;
-    let column = Rect::new(
-        l.top_bar.x,
-        l.top_bar.y,
-        l.top_bar.w,
-        l.terminal.bottom() - l.top_bar.y,
-    );
+    let original = app.terminal.panels.card;
+    app.set_terminal_position(true);
+    assert_eq!(app.terminal.panels.card, original);
+    assert!(!app.terminal_right());
     app.focus = Focus::Editor;
     right_click(&mut app);
     app.run_menu_command(MenuCommand::TerminalMaximize);
     assert!(app.terminal.primary.maximized);
-    assert_eq!(app.layout.terminal, column);
-    assert_eq!((app.layout.editor.w, app.layout.tabs.w), (0.0, 0.0));
+    assert_eq!(app.layout.terminal, app.bottom_body());
+    assert_eq!(app.terminal.panels.card.x, crate::theme::ISLAND_MARGIN);
     assert_eq!(app.layout.terminal_divider, Rect::default());
     assert_eq!(app.focus, Focus::Terminal);
-    assert!(app.terminal_session_with_tabs(&[]).unwrap().maximized);
+    assert!(app.bottom_session().maximized);
     app.run_action(Action::MaximizeTerminal);
     assert!(!app.terminal.primary.maximized);
-    assert_eq!(app.layout.terminal.h, DEFAULT_HEIGHT);
-    assert!(!app.terminal_session_with_tabs(&[]).unwrap().maximized);
-
-    // 面板在右边时最大化：同样铺满这一栏。
+    assert_eq!(app.terminal.panels.card.h, DEFAULT_HEIGHT);
+    assert!(!app.bottom_session().maximized);
     app.toggle_terminal_position();
-    app.terminal.primary.motion = None;
-    app.run_action(Action::MaximizeTerminal);
-    assert_eq!(app.layout.terminal, column);
-    app.run_action(Action::MaximizeTerminal);
-    assert!(app.layout.editor.w >= EDITOR_MIN_WIDTH);
-    app.toggle_terminal_position();
-    app.terminal.primary.motion = None;
-    app.relayout();
-
-    // 最大化时切到某个文件：面板还原，让出编辑区。
+    assert_eq!(app.terminal.panels.card, original);
     app.run_action(Action::MaximizeTerminal);
     app.activate_tab(0);
     assert!(!app.terminal.primary.maximized);
     assert_eq!(app.focus, Focus::Editor);
-    assert_eq!(app.layout.terminal.h, DEFAULT_HEIGHT);
+    assert_eq!(app.terminal.panels.card.h, DEFAULT_HEIGHT);
 
     // 选中松开就复制（`copyOnSelect`）。
     app.clipboard.copied = None;
@@ -505,10 +473,12 @@ fn terminal_tabs_come_back_with_the_folder() {
     app.terminal.height = 300.0;
     app.remember_session();
     let root = app.editor.root().unwrap().to_path_buf();
-    let session = app.state.session_for(&root).unwrap();
+    let session = app.state.session_for(&root).unwrap().clone();
     let saved = session.terminal.clone().unwrap();
     assert_eq!(saved.tabs, [Path::new("/tmp/a"), Path::new("/tmp/b")]);
-    assert_eq!((saved.active, saved.open, saved.height), (1, true, 300.0));
+    assert_eq!((saved.active, saved.open, saved.height), (1, false, 0.0));
+    assert!(session.bottom.as_ref().unwrap().open);
+    assert_eq!(session.bottom.as_ref().unwrap().height, 300.0);
     assert_eq!(saved.names, ["", "server"]);
 
     // 重新打开该目录：两个标签在各自的目录中重开，仍显示第二个，面板高度不变。
@@ -517,12 +487,13 @@ fn terminal_tabs_come_back_with_the_folder() {
     app.attach_idle_helper();
     app.restore_terminal(&saved);
     assert_eq!(app.terminal.want, [b"/tmp/a".to_vec(), b"/tmp/b".to_vec()]);
+    app.restore_bottom_session(Some(&session));
     assert!(app.terminal.primary.open);
     app.relayout();
     assert_eq!(app.terminal.tabs.len(), 2);
     assert_eq!(app.terminal.active, 1);
     assert_eq!(app.terminal.tabs[1].label(), "server");
-    assert_eq!(app.layout.terminal.h, 300.0);
+    assert_eq!(app.terminal.panels.card.h, 300.0);
     // 终端里已经有标签了：不再加。
     app.restore_terminal(&saved);
     assert!(app.terminal.want.is_empty());
@@ -822,19 +793,25 @@ fn the_first_window_restores_the_terminal_panel() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 停靠位置写进配置文件，下次启动读回来。
 #[test]
-fn the_panel_position_survives_a_restart() {
+fn legacy_position_config_remains_readable_without_creating_a_right_terminal() {
     let dir = sample_folder("terminal-position");
     let path = dir.join("config.json");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.store.config_path = Some(path.clone());
-    show_terminal(&mut app, "$ ");
-    app.toggle_terminal_position();
+    let json = r#"{"terminal":{"position":"right"},"future":true}"#;
+    std::fs::write(&path, json).unwrap();
     let (config, _) = winc_config::Config::load_from(&path);
     assert_eq!(config.terminal_right, Some(true));
-    app.toggle_terminal_position();
-    let (config, _) = winc_config::Config::load_from(&path);
-    assert_eq!(config.terminal_right, Some(false));
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.store.config_path = Some(path.clone());
+    app.adopt_config(config);
+    show_terminal(&mut app, "$ ");
+    let card = app.terminal.panels.card;
+    for _ in 0..2 {
+        app.toggle_terminal_position();
+        assert!(!app.terminal_right());
+        assert_eq!(app.terminal.panels.card, card);
+        assert_eq!(app.layout.other_terminal, Rect::default());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -69,19 +69,14 @@ fn draw_buttons(
         let x = header.right() - 8.0 - (i + 1) as f32 * BUTTON - i as f32 * GAP;
         Rect::new(x, y, BUTTON, BUTTON)
     };
-    let items = [PanelHit::Hide, PanelHit::Maximize, PanelHit::ToEditor];
+    let items = [PanelHit::ToEditor];
     for (i, hit) in items.into_iter().enumerate() {
         let rect = slot(i);
         let on = app.pointer.hover == Hover::GitPanel(hit);
         draw_button(frame, p, rect, header, on, false);
         let color = if on { p.text } else { p.text_muted };
         let c = center(rect);
-        match hit {
-            PanelHit::Hide => icons::collapse(frame, c, icons::Direction::Down, color, header),
-            PanelHit::Maximize if app.git.panel.full => icons::shrink(frame, c, color, header),
-            PanelHit::Maximize => icons::expand(frame, c, color, header),
-            _ => icons::external(frame, c, color, header),
-        }
+        icons::external(frame, c, color, header);
         hits.push((rect, hit));
     }
     slot(items.len() - 1).x - GAP

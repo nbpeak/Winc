@@ -718,9 +718,15 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let slot = BUTTON + TAB_GAP;
     let hide = Rect::new(end - BUTTONS_END - BUTTON, button_y, BUTTON, BUTTON);
     // 两侧面板都在用时不显示换位置：各终端分别移到另一侧面板。辅助标签总能整体移过去。
-    let position = (aux || !app.terminal.other_dock_in_use())
-        .then(|| Rect::new(hide.x - slot, button_y, BUTTON, BUTTON));
-    let buttons_x = position.map_or(hide.x, |position| position.x);
+    let position = aux.then(|| Rect::new(hide.x - slot, button_y, BUTTON, BUTTON));
+    let buttons_x = position.map_or(
+        if dock == Dock::Primary {
+            end - BUTTONS_END
+        } else {
+            hide.x
+        },
+        |position| position.x,
+    );
     let reopen_shown = shown_aux == Some(crate::app::AuxTab::Result(None));
     let fold_shown =
         shown_aux == Some(crate::app::AuxTab::Outline) && !app.panels.outline.items.is_empty();
@@ -741,10 +747,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             Rect::new(x, button_y, BUTTON, BUTTON)
         })
     };
-    let maximize = next(kept >= 1);
-    let editor = next(!aux && kept >= 2);
+    let maximize = next(dock == Dock::Other && kept >= 1);
     let split = match actions {
-        true => next(!aux && kept >= 3),
+        true => next(!aux && kept >= 1),
         false => Some(hide),
     };
     let tools_x = split.map_or(x, |split| split.x);
@@ -827,23 +832,6 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         return;
     }
 
-    if let Some(editor) = editor {
-        let enabled = app.terminal.tab().is_some();
-        let hovered = enabled && app.pointer.hover == Hover::TerminalHeader(HeaderHit::Editor);
-        draw_button(frame, p, editor, header, hovered, false);
-        let color = if enabled { p.text_muted } else { p.text_dim };
-        icons::to_editor(
-            frame,
-            center(editor),
-            app.terminal_group_right(),
-            color,
-            header,
-        );
-        if enabled {
-            hits.push((editor, HeaderHit::Editor));
-        }
-    }
-
     // 最大化或还原面板，图标绘制的是点下去以后的样子。
     if let Some(maximize) = maximize {
         if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Maximize) {
@@ -873,17 +861,14 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     }
 
     // 最右端：收起面板，箭头朝面板收进去的那一边。
-    if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Hide) {
-        frame.rect_clipped(hide, RADIUS_ROW, p.hover, header);
+    if dock == Dock::Other {
+        if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Hide) {
+            frame.rect_clipped(hide, RADIUS_ROW, p.hover, header);
+        }
+        let center = (hide.x + BUTTON / 2.0, hide.y + BUTTON / 2.0);
+        icons::collapse(frame, center, icons::Direction::Right, p.text_muted, header);
+        hits.push((hide, HeaderHit::Hide));
     }
-    let toward = if app.terminal_group_right() {
-        icons::Direction::Right
-    } else {
-        icons::Direction::Down
-    };
-    let center = (hide.x + BUTTON / 2.0, hide.y + BUTTON / 2.0);
-    icons::collapse(frame, center, toward, p.text_muted, header);
-    hits.push((hide, HeaderHit::Hide));
     if let Some(run) = run {
         draw_run_buttons(app, frame, run, header, &mut hits);
     }

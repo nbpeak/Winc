@@ -110,6 +110,7 @@ macro_rules! cursor_style_field {
 
 /// 配置文件中的各节（顶层值为对象的键）和其中的设置，按写出的顺序排列。
 pub(super) const SECTIONS: &[(&str, &[Field])] = &[
+    ("extract", super::extract::FIELDS),
     ("editor", EDITOR),
     ("ui", UI),
     ("tree", TREE),

@@ -156,8 +156,8 @@ fn the_position_and_meta_key_are_chosen_from_menus() {
     );
     assert!(app.menu_checked(MenuCommand::TerminalPosition(false)));
     app.run_menu_command(MenuCommand::TerminalPosition(true));
-    assert_eq!(app.config.terminal_right, Some(true));
-    assert!(app.terminal_right());
+    assert_eq!(app.config.terminal_right, None);
+    assert!(!app.terminal_right());
 
     app.settings_open_menu(Setting::TerminalTabPosition);
     assert_eq!(
@@ -177,11 +177,11 @@ fn the_position_and_meta_key_are_chosen_from_menus() {
     app.run_menu_command(MenuCommand::TerminalTabPosition(true));
     assert_eq!(app.config.terminal_vertical_tabs, Some(true));
     assert!(app.menu_checked(MenuCommand::TerminalTabPosition(true)));
-    assert!(app.terminal_right());
+    assert!(!app.terminal_right());
     app.settings_open_menu(Setting::TerminalTabPosition);
     app.run_menu_command(MenuCommand::TerminalTabPosition(false));
     assert_eq!(app.config.terminal_vertical_tabs, Some(false));
-    assert!(app.terminal_right());
+    assert!(!app.terminal_right());
 
     // 「Meta 键」只在 macOS 上列出。
     let listed = (app.settings_layout().row(Setting::TerminalOptionAsMeta)).is_some();

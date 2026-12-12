@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use super::aux_layout::{aux_json, read_aux};
+use super::bottom::{bottom_json, read_bottom};
 use super::chosen::{chosen_json, read_chosen};
 use super::places::read_views;
 use super::repositories::read_repositories;
@@ -90,6 +91,20 @@ pub(super) fn session_json(session: &Session) -> Json {
         if let Some(groups) = terminal_groups_json(&t.groups) {
             fields.push(("groups", groups));
         }
+        if session.bottom.is_some() {
+            fields.retain(|(key, _)| {
+                ![
+                    "open",
+                    "height",
+                    "width",
+                    "maximized",
+                    "otherOpen",
+                    "otherMaximized",
+                    "right",
+                ]
+                .contains(key)
+            });
+        }
         items.push(("terminal", Json::object(fields)));
     }
     if let Some(run) = &session.run {
@@ -134,7 +149,17 @@ pub(super) fn session_json(session: &Session) -> Json {
         items.push(("repositories", repositories));
     }
     if let Some(aux) = &session.aux {
-        items.push(("aux", aux_json(aux)));
+        let mut json = aux_json(aux);
+        if session.bottom.is_some()
+            && let Json::Object(fields) = &mut json
+        {
+            fields.remove("bottom");
+            fields.remove("height");
+        }
+        items.push(("aux", json));
+    }
+    if let Some(bottom) = &session.bottom {
+        items.push(("bottomPanel", bottom_json(bottom)));
     }
     Json::object(items)
 }
@@ -321,6 +346,7 @@ pub(super) fn read_session(
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
         aux: read_aux(s),
+        bottom: read_bottom(s),
     })
 }
 

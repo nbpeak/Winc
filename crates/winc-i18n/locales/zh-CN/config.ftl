@@ -1,6 +1,7 @@
 ## 读取配置文件时发现的问题。
 
 config-read-failed = 无法读取配置文件（{ $error }），已使用默认设置
+config-extract-invalid = { $name } 的提取设置无效，已保留默认值
 config-invalid-json = 配置文件不是有效的 JSON，已使用默认设置
 config-root-not-object = 配置文件的顶层应为对象，已使用默认设置
 config-unknown-key = 无法识别 { $key }，已忽略

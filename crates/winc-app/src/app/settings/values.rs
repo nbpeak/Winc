@@ -113,12 +113,7 @@ impl App {
                 none,
             )
         } else if setting == Setting::TerminalPosition {
-            let text = if self.terminal_right() {
-                t!("settings-terminal-position-right")
-            } else {
-                t!("settings-terminal-position-bottom")
-            };
-            (text.to_owned(), false)
+            (t!("workspace-bottom-fixed").to_owned(), false)
         } else if setting == Setting::TerminalTabPosition {
             let text = if self.config.terminal_vertical_tabs == Some(true) {
                 t!("settings-terminal-tab-position-right")

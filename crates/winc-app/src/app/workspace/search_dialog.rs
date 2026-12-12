@@ -540,6 +540,14 @@ impl App {
         }
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
+        if dock == crate::app::terminal::Dock::Primary {
+            self.select_bottom(
+                crate::app::workspace::bottom::Page::Aux(crate::app::AuxTab::Result(
+                    self.search_dialog.pinned,
+                )),
+                false,
+            );
+        }
         self.focus = Focus::SearchDock;
         self.relayout();
         let selected = self.search_dialog.selected;
@@ -704,7 +712,14 @@ impl App {
     pub(crate) fn docked_search_shown(&self) -> bool {
         let d = &self.search_dialog;
         let dock = self.aux_tab_dock(crate::app::AuxTab::Result(d.pinned));
-        (d.docked || d.pinned.is_some()) && d.in_panel && self.terminal.dock_visible(dock)
+        (d.docked || d.pinned.is_some())
+            && d.in_panel
+            && self.terminal.dock_visible(dock)
+            && (dock != crate::app::terminal::Dock::Primary
+                || self.bottom_selected()
+                    == crate::app::workspace::bottom::Page::Aux(crate::app::AuxTab::Result(
+                        d.pinned,
+                    )))
     }
 
     /// 显示结果标签的面板的卡片。

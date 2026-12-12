@@ -41,6 +41,7 @@ impl App {
         if !snapshot && !preview && !self.editor.active().is_some_and(|d| d.edits_text()) {
             return;
         }
+        self.bars.extract.button_focus = None;
         self.finish_name_input();
 
         if !seed {
@@ -173,6 +174,7 @@ impl App {
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
     pub(in crate::app) fn close_search(&mut self) {
+        self.bars.extract.button_focus = None;
         self.bars.find.vim = None;
         self.remember_search();
         self.stop_line_filter();
@@ -300,6 +302,14 @@ impl App {
     /// 执行查找条上按钮 `button` 的操作；鼠标点击和对应的快捷键都经过这里。
     pub(in crate::app) fn press_search_button(&mut self, button: SearchButton) {
         match button {
+            SearchButton::Extract => {
+                if self.bars.extract.job.is_some() {
+                    self.cancel_extract();
+                } else {
+                    self.start_extract();
+                }
+            }
+            SearchButton::ExtractArrow => self.extract_menu(0, self.search_parts().extract_arrow),
             SearchButton::Expand => {
                 if !self.can_replace() {
                     return;

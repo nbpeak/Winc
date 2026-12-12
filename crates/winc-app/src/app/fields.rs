@@ -15,6 +15,12 @@ impl App {
 
     /// 返回当前持有焦点的输入框；焦点不在输入框上时返回 `None`。
     pub(super) fn focused_field(&mut self) -> Option<&mut TextField> {
+        if self.focus == Focus::Dialog && self.bars.extract.draft.is_some() {
+            return self.bars.extract.draft.as_mut()?.field();
+        }
+        if self.focus == Focus::Search && self.bars.extract.button_focus.is_some() {
+            return None;
+        }
         match self.focus {
             Focus::Search => Some(&mut self.bars.find.input),
             Focus::Replace => Some(&mut self.bars.find.replace_input),
@@ -42,6 +48,7 @@ impl App {
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::Editor
             | Focus::GitPanel
+            | Focus::ExtractOutput
             | Focus::Tree
             | Focus::Results
             | Focus::SearchDock

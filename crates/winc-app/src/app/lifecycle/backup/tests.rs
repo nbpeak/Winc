@@ -93,7 +93,7 @@ fn restored_session(session: &Session, present: &[usize]) -> (Editor, Restored) 
 }
 
 #[test]
-fn a_closed_panel_restores_its_single_editor_marker_without_starting_a_shell() {
+fn a_closed_legacy_editor_session_restores_no_placeholder_document() {
     let session = Session {
         terminal: Some(terminal_session(
             vec![editor_group(0, 0, true)],
@@ -102,21 +102,13 @@ fn a_closed_panel_restores_its_single_editor_marker_without_starting_a_shell() {
         ..Session::default()
     };
     let (mut editor, restored) = restored_session(&session, &[]);
-    assert_eq!(editor.tab_count(), 1);
-    let marker = editor.active().unwrap();
-    assert!(marker.terminal && marker.path.is_none() && marker.readonly_reason().is_some());
-    assert_eq!(marker.name(), "server");
-    let id = marker.id;
-    assert_eq!(restored.terminal_groups, [(1.0, Some(id))]);
+    assert_eq!(editor.tab_count(), 0);
+    assert_eq!(restored.terminal_groups, [(1.0, None)]);
     assert!(session.tabs.is_empty());
     assert!(!session.terminal.as_ref().unwrap().open);
-    let markers = restore_session_panes(&mut editor, &session, &[], &[Some(id)]);
-    assert_eq!(markers, [Some(id)]);
-    assert_eq!(
-        editor.documents.len(),
-        1,
-        "the PTY restore must reuse this marker"
-    );
+    let markers = restore_session_panes(&mut editor, &session, &[], &[]);
+    assert_eq!(markers, [None]);
+    assert!(editor.documents.is_empty());
 }
 
 #[test]
@@ -145,22 +137,14 @@ fn missing_files_do_not_shift_interleaved_or_adjacent_terminal_markers() {
         .iter()
         .map(|doc| doc.name().into_owned())
         .collect();
-    assert_eq!(names, ["first", "a.rs", "second", "third", "b.rs"]);
-    assert_eq!(
-        editor.active().unwrap().name(),
-        "second",
-        "file-active fallback must not override it"
-    );
-    for (at, name) in ["third", "first", "second"].into_iter().enumerate() {
-        let id = restored.terminal_groups[at].1.unwrap();
-        assert_eq!(editor.document(id).unwrap().name(), name);
-    }
+    assert_eq!(names, ["a.rs", "b.rs"]);
+    assert_eq!(editor.active().unwrap().name(), "b.rs");
+    assert_eq!(restored.terminal_groups, [(1.0, None); 3]);
 }
 
 #[test]
-fn terminal_only_split_panes_keep_the_tree_focus_and_each_active_marker() {
+fn terminal_only_split_panes_collapse_and_keep_shell_group_shares() {
     use winc_config::{PaneNode, SessionPane, SessionPanes};
-    use winc_editor::panes::PaneId;
     let tree = PaneNode::Split {
         column: true,
         share: 0.3,
@@ -199,24 +183,13 @@ fn terminal_only_split_panes_keep_the_tree_focus_and_each_active_marker() {
         ..Session::default()
     };
     let (editor, restored) = restored_session(&session, &[]);
+    assert!(editor.documents.is_empty());
+    assert_eq!(editor.panes.tree.panes().len(), 1);
+    assert!(editor.active().is_none());
     assert_eq!(
-        editor.documents.len(),
-        3,
-        "split shells share one editor marker"
+        restored.terminal_groups,
+        [(1.0, None), (0.4, None), (1.0, None)]
     );
-    assert_eq!(
-        editor.panes.tree,
-        crate::app::workspace::panes::pane_tree(&tree)
-    );
-    assert_eq!(editor.panes.focused, PaneId(2));
-    assert_eq!(editor.active().unwrap().name(), "bottom");
-    for (pane, name) in [(0, "left"), (1, "split"), (2, "bottom")] {
-        let (tabs, active) = editor.pane_tabs(PaneId(pane));
-        assert_eq!(tabs.len(), 1);
-        assert_eq!(active, Some(tabs[0]));
-        assert_eq!(editor.document(tabs[0]).unwrap().name(), name);
-    }
-    assert_eq!(restored.terminal_groups[1].0, 0.4);
 }
 
 #[test]
@@ -241,7 +214,8 @@ fn an_inactive_marker_does_not_override_the_active_file_fallback() {
     };
     let (editor, _) = restored_session(&session, &[0]);
     assert_eq!(editor.active().unwrap().name(), "a.rs");
-    assert_eq!(editor.tabs()[0].name(), "terminal");
+    assert_eq!(editor.tab_count(), 1);
+    assert_eq!(editor.tabs()[0].name(), "a.rs");
 }
 
 #[test]

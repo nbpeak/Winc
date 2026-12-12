@@ -14,6 +14,7 @@ pub(super) mod compare;
 mod copy_prompt;
 pub(crate) use copy_prompt::PromptCopyError;
 pub(crate) mod aux_tabs;
+pub(crate) mod bottom;
 pub(super) mod copying;
 pub(super) mod exclude;
 pub(super) mod file_drop;

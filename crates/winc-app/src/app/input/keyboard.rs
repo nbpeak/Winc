@@ -148,6 +148,10 @@ impl App {
             return;
         }
         // 新建工作树对话框也是模态窗口。
+        if self.bars.extract.draft.is_some() {
+            self.extract_options_key(event, &base, cmd);
+            return;
+        }
         if self.overlays.form_dialog.is_some() {
             if self.picker_chooses_form_base() {
                 if cmd && base == "v" {
@@ -223,6 +227,7 @@ impl App {
             Focus::Outline => self.outline_key(&event.logical_key),
             Focus::LogFilter | Focus::LogBranchSearch => self.on_key_log_field(event, &base, cmd),
             Focus::GitPanel if self.log_active() => self.log_key(&event.logical_key),
+            Focus::ExtractOutput => self.extract_output_key(&event.logical_key, m.shift_key(), cmd),
             Focus::GitPanel => {}
             Focus::Terminal => self.on_key_terminal(event),
             // 这两个输入框使用终端的键位表，Linux 的 Ctrl+V 留给终端中的程序、不在表中，在此处理。
@@ -280,7 +285,7 @@ impl App {
             Focus::Editor if self.markdown_keys() => Context::Markdown,
             // Git 面板中的日志沿用编辑区的键位：日志的命令（如 `F2` 编辑说明）绑定在编辑区上。
             // 编辑文字的命令在面板中不可用，见 `App::action_available`。
-            Focus::Editor | Focus::GitPanel => Context::Editor,
+            Focus::Editor | Focus::GitPanel | Focus::ExtractOutput => Context::Editor,
             Focus::Search => Context::Find,
             Focus::Replace => Context::Replace,
             Focus::Tree => Context::Tree,
@@ -615,6 +620,9 @@ impl App {
     /// - `↑` / `↓`（或 `⌥↑` / `⌥↓`）翻阅历史，翻过最新一条时清空；`⇧↑` / `⇧↓` 选到开头或末尾。
     /// - `Tab` 在两个输入框之间切换。其余按键交给输入框。
     fn on_key_search(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
+        if self.extract_button_key(&event.logical_key) {
+            return;
+        }
         let shift = self.pointer.modifiers.shift_key();
         let replacing = self.focus == Focus::Replace;
         if self.vim_find_key(&event.logical_key, replacing) {
@@ -627,14 +635,7 @@ impl App {
             Key::Named(NamedKey::Enter) => self.find_next(shift),
             Key::Named(NamedKey::ArrowUp) if !shift => self.edit_field(|f| f.recall(true)),
             Key::Named(NamedKey::ArrowDown) if !shift => self.edit_field(|f| f.recall(false)),
-            Key::Named(NamedKey::Tab) if self.bars.find.replace_open => {
-                self.focus = if replacing {
-                    Focus::Search
-                } else {
-                    Focus::Replace
-                };
-            }
-            Key::Named(NamedKey::Tab) => self.focus = Focus::Editor,
+            Key::Named(NamedKey::Tab) => self.move_search_focus(shift),
             _ => self.on_key_field(event, base, cmd),
         }
     }

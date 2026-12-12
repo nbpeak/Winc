@@ -390,6 +390,19 @@ impl App {
         let Some(renderer) = &self.frame.renderer else {
             return;
         };
+        self.bars.extract.action_width = [
+            winc_i18n::t!("editor-extract"),
+            winc_i18n::t!("editor-extract-cancel"),
+        ]
+        .into_iter()
+        .map(|text| {
+            renderer
+                .font_system()
+                .measure(Font::ui(self.fonts.ui), text)
+        })
+        .fold(0.0, f32::max)
+        .ceil()
+            + 12.0;
         let (w, h) = renderer.logical_size();
         let scale = renderer.scale();
 
@@ -438,6 +451,9 @@ impl App {
         self.place_docked_outline();
         self.place_window_controls();
         self.place_panes();
+        if self.layout.search.h > 0.0 {
+            self.layout.search.h = self.search_parts().height;
+        }
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
         // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
@@ -646,31 +662,17 @@ impl App {
             l.editor.bottom() - l.top_bar.y,
         );
         self.layout.column = Rect::default();
-        let right = if self.terminal_right() {
-            Dock::Primary
+        let dock = Dock::Other;
+        let (shown, on_right) = self.dock_shown(dock);
+        let full = self.terminal.fullscreen_dock();
+        let (card, divider) = if shown > 0.0 && full.is_none_or(|full| full == dock) {
+            self.layout.column = column;
+            self.place_terminal_dock(column, shown, on_right, self.terminal.dock(dock).fill())
         } else {
-            Dock::Other
+            (Rect::default(), Rect::default())
         };
-        for dock in [right, right.opposite()] {
-            let (shown, on_right) = self.dock_shown(dock);
-            let full = self.terminal.fullscreen_dock();
-            let (card, divider) = if shown > 0.0 && full.is_none_or(|full| full == dock) {
-                self.layout.column = column;
-                self.place_terminal_dock(column, shown, on_right, self.terminal.dock(dock).fill())
-            } else {
-                (Rect::default(), Rect::default())
-            };
-            match dock {
-                Dock::Primary => {
-                    self.layout.terminal = card;
-                    self.layout.terminal_divider = divider;
-                }
-                Dock::Other => {
-                    self.layout.other_terminal = card;
-                    self.layout.other_terminal_divider = divider;
-                }
-            }
-        }
+        self.layout.other_terminal = card;
+        self.layout.other_terminal_divider = divider;
     }
 
     /// 按露出比例和最大化进度划出面板的卡片与可拖动的间距。
@@ -781,6 +783,9 @@ impl App {
     /// 标签栏以下的内容区域。最大化、还原途中按同一进度在两者之间过渡，不随面板的边移动。
     pub(crate) fn overlay_area(&self) -> Rect {
         let editor = self.layout.editor;
+        if self.terminal.primary.open && self.terminal.primary.maximized {
+            return self.bottom_body();
+        }
         let Some(dock) = self.terminal.fullscreen_dock() else {
             return editor;
         };

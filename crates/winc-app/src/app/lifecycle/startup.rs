@@ -186,6 +186,7 @@ impl App {
             clipboard: Default::default(),
             vim: None,
             bars: crate::app::editor::InputBars {
+                extract: Default::default(),
                 search: Search::default(),
                 find: Default::default(),
                 goto_input: None,

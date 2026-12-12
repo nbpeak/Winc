@@ -448,7 +448,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if share > 0.0 {
         let item = StatusItem::Terminal;
         let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
-        let open = app.terminal.primary.open;
+        let open = app.bottom_shown(crate::app::workspace::bottom::Page::Terminal);
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         frame.with_opacity(opacity, |frame| {
             draw_button(frame, p, pill, bar, hovered, false);
@@ -461,15 +461,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         icons::terminal(frame, center, color.alpha(opacity), bar);
         let t = &app.terminal;
         let unseen = (0..t.group_count())
-            .filter(|&at| {
-                if t.editor_at(at).is_none()
-                    && t.group_dock(at) == crate::app::terminal::Dock::Other
-                {
-                    !t.group_shown(at)
-                } else {
-                    !open
-                }
-            })
+            .filter(|&at| !t.group_shown(at))
             .flat_map(|at| t.group_tabs(at))
             .filter_map(|tab| tab.group_mark())
             .filter(|&mark| mark != crate::app::terminal::TabMark::Busy);
@@ -479,7 +471,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
             frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
         }
-        if app.terminal_enabled() {
+        if enabled {
             status_hits.push((pill, item));
         }
     }

@@ -108,15 +108,14 @@ fn a_maximized_panel_takes_the_input_over_the_sidebar() {
     let Some((mut app, root)) = panel_app("git-panel-full", false) else {
         return;
     };
-    app.press_git_panel(PanelHit::Maximize);
+    let sidebar = app.layout.sidebar;
+    let tree = app.layout.tree;
+    app.toggle_bottom_maximized();
     paint(&mut app);
-    // 分支面板在侧栏的位置上。
     let branches = app.log_parts().branches;
-    assert!(
-        app.layout
-            .sidebar
-            .contains(branches.x + 20.0, branches.y + 20.0)
-    );
+    assert_eq!(app.layout.sidebar.w, 0.0);
+    assert_eq!(app.layout.editor.w, 0.0);
+    assert!(sidebar.contains(branches.x + 20.0, branches.y + 20.0));
     let at = (branches.x + 20.0, branches.y + 60.0);
     app.on_mouse_move(at.0, at.1);
     assert!(matches!(
@@ -125,7 +124,6 @@ fn a_maximized_panel_takes_the_input_over_the_sidebar() {
     ));
     assert_eq!(app.scroll_target_at(at.0, at.1), ScrollTarget::LogBranches);
     // 分支面板的一行在文件树的位置上：右键是分支的菜单，不是文件树的菜单。
-    let sidebar = app.layout.sidebar;
     let (row, _) = *(app.hits.log.iter())
         .find(|(r, t)| {
             let (x, y) = (r.x + 20.0, r.y + r.h / 2.0);
@@ -134,7 +132,7 @@ fn a_maximized_panel_takes_the_input_over_the_sidebar() {
                 && app.log_branch_context_target(x, y).is_some()
         })
         .unwrap();
-    assert!(app.layout.tree.contains(row.x + 20.0, row.y + row.h / 2.0));
+    assert!(tree.contains(row.x + 20.0, row.y + row.h / 2.0));
     right_click(&mut app, (row.x + 20.0, row.y + row.h / 2.0));
     let menu = app.overlays.context_menu.as_ref().map(|m| m.target.clone());
     assert!(matches!(menu, Some(MenuTarget::BranchOps(_))), "{menu:?}");
@@ -214,7 +212,7 @@ fn closing_the_folder_closes_the_panel_logs() {
     assert_eq!(app.git.panel.docs.len(), 2);
     app.close_folder_now();
     assert!(app.git.panel.docs.is_empty());
-    assert!(!app.git_panel_shown() && !app.git.panel.open);
+    assert!(!app.git_panel_shown() && !app.bottom_shown(crate::app::workspace::bottom::Page::Git));
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -30,6 +30,8 @@ mod controls;
 mod dialog;
 mod diff;
 mod editor;
+mod extract;
+mod extract_output;
 mod fields;
 mod git;
 mod overlays;
@@ -180,19 +182,17 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.primary.grow.is_some() || app.terminal.other.grow.is_some();
-    if covered {
+    let git_full = app.terminal.primary.maximized && app.terminal.primary.open;
+    if covered || git_full {
         round_editor_corners(app, frame);
     }
+    if git_full && layout.sidebar.right() > 0.0 {
+        round_island(app, frame, layout.sidebar);
+    }
+    workspace::bottom::draw(app, frame);
     terminal::draw_terminal(app, frame);
-    // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
-    let git_full = app.git.panel.full && app.git_panel_shown();
-    if git_full {
-        round_editor_corners(app, frame);
-        if layout.sidebar.right() > 0.0 {
-            round_island(app, frame, layout.sidebar);
-        }
-    }
     git::panel::draw_git_panel(app, frame);
+    extract_output::draw(app, frame);
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
     draw_sidebar_button(app, frame);
     draw_window_controls(app, frame);
@@ -245,6 +245,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_tab_drag(app, frame);
 
     // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
+    if app.bars.extract.draft.is_some() {
+        extract::draw(app, frame);
+        draw_modal(app, frame);
+        return;
+    }
     let dialog_open = app.overlays.form_dialog.is_some();
     app.track_card(Card::Dialog, dialog_open);
     dialog::draw_ghost(app, frame);
@@ -334,13 +339,10 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if editor {
         round_editor_corners(app, frame);
     }
-    for card in [l.terminal, l.other_terminal] {
+    for card in [app.terminal.panels.card, l.other_terminal] {
         if card.h > 0.0 && card.w > 0.0 {
             round_island(app, frame, card);
         }
-    }
-    if l.git_panel.h > 0.0 {
-        round_island(app, frame, l.git_panel);
     }
 }
 

@@ -55,7 +55,11 @@ impl Python {
             }
             Python::Venv(name, depth) => (name, depth),
         };
-        let separator = if kind == ShellKind::Posix { "/" } else { "\\" };
+        let separator = if matches!(kind, ShellKind::Posix | ShellKind::Fish) {
+            "/"
+        } else {
+            "\\"
+        };
         let up = match depth {
             0 => ".".to_owned(),
             _ => vec![".."; depth].join(separator),
@@ -119,7 +123,7 @@ fn script_command(
         Script::Batch => match kind {
             ShellKind::Cmd => "call",
             // MSYS 的 shell 把 `/C` 当作路径改写，写成 `//C` 才原样传给 `cmd`。
-            ShellKind::Posix => "cmd //C",
+            ShellKind::Posix | ShellKind::Fish => "cmd //C",
             _ => "cmd /C",
         }
         .into(),

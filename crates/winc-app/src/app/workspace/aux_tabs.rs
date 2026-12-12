@@ -89,6 +89,9 @@ impl App {
     pub(crate) fn outline_tab_shown(&self) -> bool {
         self.panels.outline.in_panel
             && self.outline_docked()
+            && (self.aux_tab_dock(AuxTab::Outline) != Dock::Primary
+                || self.bottom_selected()
+                    == crate::app::workspace::bottom::Page::Aux(AuxTab::Outline))
             && self
                 .terminal
                 .dock_visible(self.aux_tab_dock(AuxTab::Outline))
@@ -149,6 +152,12 @@ impl App {
         let dock = self.aux_tab_dock(AuxTab::Outline);
         self.hide_aux_tab(dock);
         self.panels.outline.in_panel = true;
+        if dock == Dock::Primary {
+            self.select_bottom(
+                crate::app::workspace::bottom::Page::Aux(AuxTab::Outline),
+                false,
+            );
+        }
         self.reveal_aux_panel(dock);
         self.focus = Focus::Outline;
         self.panels.outline.selected = None;
@@ -243,7 +252,7 @@ impl App {
 
     /// 辅助标签离开了面板 `dock`：面板里没有终端、也没有别的辅助标签时收起。
     fn leave_dock(&mut self, dock: Dock) {
-        if !self.terminal.dock_has_tabs(dock) && !self.has_aux_tabs_in(dock) {
+        if !self.dock_in_use(dock) {
             self.set_dock_open(dock, false);
         }
     }
@@ -251,6 +260,13 @@ impl App {
     /// 面板 `dock` 中显示的辅助标签关掉或移走了：面板里还有辅助标签时显示最后一个，否则显示
     /// 终端；面板里也没有终端时收起。
     pub(in crate::app) fn after_aux_tab_closed(&mut self, dock: Dock) {
+        if dock == Dock::Primary {
+            let page = self.bottom_selected();
+            self.after_bottom_page_closed(page);
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         if self.shown_aux_tab_in(dock).is_some() {
             return;
         }

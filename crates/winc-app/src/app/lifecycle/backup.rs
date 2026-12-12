@@ -123,106 +123,37 @@ pub(in crate::app) fn restore_session_panes(
     opened: &[Option<DocumentId>],
     existing: &[Option<DocumentId>],
 ) -> Vec<Option<DocumentId>> {
-    use winc_editor::panes::{PaneId, PaneTabs};
-    let single;
-    let panes = match &session.panes {
-        Some(panes) => panes,
-        None => {
-            single = winc_config::SessionPanes {
-                tree: winc_config::PaneNode::Pane(0),
-                panes: vec![winc_config::SessionPane {
-                    tabs: (0..opened.len()).collect(),
-                    active: session.active,
-                }],
-                focused: 0,
-                expanded: false,
-            };
-            &single
-        }
-    };
-    let tree = crate::app::workspace::panes::pane_tree(&panes.tree);
-    let leaves = tree.panes();
-    let groups = session
-        .terminal
-        .as_ref()
-        .map_or(&[][..], |t| t.groups.as_slice());
-    let mut offset = 0;
-    let markers: Vec<Option<DocumentId>> = groups
-        .iter()
-        .enumerate()
-        .map(|(at, group)| {
-            let start = offset;
-            offset += group.tabs;
-            let placement = group.editor?;
-            if placement.pane >= panes.panes.len()
-                || !leaves.contains(&PaneId(placement.pane as u32))
-            {
-                return None;
-            }
-            if let Some(id) = existing.get(at).copied().flatten()
-                && editor.document(id).is_some_and(|doc| doc.terminal)
-            {
-                return Some(id);
-            }
-            let name = session
-                .terminal
-                .as_ref()
-                .and_then(|t| t.names.get(start))
-                .filter(|name| !name.is_empty())
-                .map_or(winc_i18n::t!("terminal-tab-default-name"), String::as_str);
-            let at = editor.new_terminal(name);
-            Some(editor.documents[at].id)
-        })
-        .collect();
-    if session.panes.is_none() && markers.iter().all(Option::is_none) {
-        return markers;
+    let _ = existing;
+    if let Some(panes) = &session.panes {
+        use winc_editor::panes::{PaneId, PaneTabs};
+        let tree = crate::app::workspace::panes::pane_tree(&panes.tree);
+        let tabs = panes
+            .panes
+            .iter()
+            .enumerate()
+            .map(|(index, pane)| PaneTabs {
+                id: PaneId(index as u32),
+                tabs: pane
+                    .tabs
+                    .iter()
+                    .filter_map(|index| opened.get(*index).copied().flatten())
+                    .collect(),
+                active: pane
+                    .active
+                    .and_then(|index| opened.get(index).copied().flatten()),
+            })
+            .collect();
+        editor.restore_panes(tree, tabs);
+        editor.focus_pane(PaneId(panes.focused as u32));
+        editor.panes.expanded = panes.expanded && editor.panes.is_split();
     }
-    let tabs = panes
-        .panes
-        .iter()
-        .enumerate()
-        .map(|(i, pane)| {
-            // 保留缺失文件的空槽：终端的位置按过滤缺失文件之前的混合顺序记录。
-            let mut slots: Vec<Option<DocumentId>> = pane
-                .tabs
-                .iter()
-                .map(|&t| opened.get(t).copied().flatten())
-                .collect();
-            let mut placements: Vec<_> = groups
-                .iter()
-                .zip(&markers)
-                .filter_map(|(group, id)| {
-                    let placement = group.editor?;
-                    (placement.pane == i).then_some((placement, (*id)?))
-                })
-                .collect();
-            placements.sort_by_key(|(placement, _)| placement.tab);
-            for (placement, id) in &placements {
-                slots.insert(placement.tab.min(slots.len()), Some(*id));
-            }
-            let mut ids = Vec::with_capacity(slots.len());
-            for id in slots.into_iter().flatten() {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            let active = placements
-                .iter()
-                .find(|(placement, _)| placement.active)
-                .map(|(_, id)| *id)
-                .or_else(|| pane.active.and_then(|t| opened.get(t).copied().flatten()));
-            PaneTabs {
-                id: PaneId(i as u32),
-                tabs: ids,
-                active,
-            }
-        })
-        .collect();
-    editor.restore_panes(tree, tabs);
-    editor.focus_pane(PaneId(panes.focused as u32));
-    // 恢复后只剩一个窗格（其余窗格的文件都不在了）时不展开。
-    editor.panes.expanded = panes.expanded && editor.panes.is_split();
-    markers
+    vec![
+        None;
+        session
+            .terminal
+            .as_ref()
+            .map_or(0, |terminal| terminal.groups.len())
+    ]
 }
 
 /// 恢复标签之前从磁盘读好的内容，见 [`prepare_restore`]。

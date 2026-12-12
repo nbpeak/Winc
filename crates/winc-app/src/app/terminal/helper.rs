@@ -132,7 +132,7 @@ impl App {
     ///
     /// 终端标签在握手以后、知道面板尺寸时再建
     /// （[`App::sync_terminal`]）。
-    pub(super) fn start_terminal(&mut self) {
+    pub(in crate::app) fn start_terminal(&mut self) {
         self.detect_terminal_shells();
         if self.terminal.client.is_some() {
             return;
@@ -384,7 +384,7 @@ impl App {
             .filter_map(|group| group.editor)
             .collect();
         self.terminal = TerminalPanel {
-            height: self.terminal.height,
+            panels: std::mem::take(&mut self.terminal.panels),
             shells: std::mem::take(&mut self.terminal.shells),
             shells_detected: self.terminal.shells_detected,
             ..TerminalPanel::default()
@@ -395,6 +395,7 @@ impl App {
         if self.focus.in_terminal() {
             self.focus = Focus::Editor;
         }
+        self.after_bottom_page_closed(crate::app::workspace::bottom::Page::Terminal);
         self.relayout();
         self.request_redraw();
     }

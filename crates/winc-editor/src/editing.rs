@@ -6,6 +6,8 @@
 
 pub(crate) mod command;
 pub(crate) mod cursors;
+#[doc = "当前文件的完整文本提取、上下文和字符串统计。"]
+pub mod extract;
 pub(crate) mod folding;
 pub(crate) mod long_lines;
 pub(crate) mod modal;

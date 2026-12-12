@@ -112,10 +112,7 @@ fn tree_tip(app: &App) -> Option<(Rect, String)> {
 /// 鼠标不在这些按钮上时为 `None`。
 fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
-        Hover::Search(button) => (
-            SearchParts::new(app.layout.search).rect(button),
-            button.label(),
-        ),
+        Hover::Search(button) => (app.search_parts().rect(button), button.label()),
         Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
             Some(&(button, _)) => (button, tool.label().to_owned()),
             None => return None,
@@ -354,11 +351,6 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             let label = match hit {
                 PanelHit::ToEditor => t!("git-panel-move-to-editor").to_owned(),
                 PanelHit::ToPanel => t!("git-panel-move-to-panel").to_owned(),
-                PanelHit::Maximize if app.git.panel.full => t!("terminal-restore-panel").to_owned(),
-                PanelHit::Maximize => t!("terminal-maximize-panel").to_owned(),
-                PanelHit::Hide => {
-                    crate::layout::with_key(t!("git-panel-hide"), Some(Action::GitShowLog))
-                }
                 _ => return None,
             };
             Some((rect, label))

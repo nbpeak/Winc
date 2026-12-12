@@ -580,6 +580,10 @@ fn only_the_tab_in_view_reflows_when_the_width_changes() {
     // 改宽度要重排整个回滚缓冲：只改正在看的第二个标签，第一个在后台不重排。
     app.toggle_sidebar();
     app.relayout();
+    assert_eq!(app.terminal_size().cols, before);
+    assert!(resized(&app).is_empty());
+    app.frame.renderer = Some(offscreen(&app, (SIZE.0 - 200.0, SIZE.1), SCALE));
+    app.relayout();
     let cols = app.terminal_size().cols;
     assert_ne!(cols, before);
     assert_eq!(resized(&app), [(second, cols)]);

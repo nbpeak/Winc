@@ -5,6 +5,7 @@ use super::*;
 /// 鼠标悬停的目标，用于绘制悬停效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
+    ExtractOutput(crate::app::editor::extract::OutputHit),
     None,
     /// 文件视图底部大纲里的一处（符号行、行首箭头、标题行及其右端的按钮）。
     Outline(OutlineTarget),
@@ -153,10 +154,10 @@ impl Hover {
             self,
             Hover::TreeTool(_)
                 | Hover::TerminalHeader(
-                    terminal::HeaderHit::Position
+                    terminal::HeaderHit::Bottom(_)
+                        | terminal::HeaderHit::Position
                         | terminal::HeaderHit::SearchDialog
                         | terminal::HeaderHit::Maximize
-                        | terminal::HeaderHit::Editor
                         | terminal::HeaderHit::Panel
                         | terminal::HeaderHit::Split
                         | terminal::HeaderHit::ShellMenu
@@ -177,12 +178,7 @@ impl Hover {
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
                 | Hover::TreeMore
-                | Hover::GitPanel(
-                    git::panel::PanelHit::ToEditor
-                        | git::panel::PanelHit::ToPanel
-                        | git::panel::PanelHit::Maximize
-                        | git::panel::PanelHit::Hide
-                )
+                | Hover::GitPanel(git::panel::PanelHit::ToEditor | git::panel::PanelHit::ToPanel)
                 | Hover::Commit(CommitTarget::Generate)
                 | Hover::SidebarButton
                 | Hover::Tab(..)

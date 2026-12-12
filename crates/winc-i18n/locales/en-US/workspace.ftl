@@ -1,5 +1,13 @@
 ## Common
 
+workspace-bottom-fixed = 底部（固定）
+workspace-bottom-close = 关闭{ $name }
+workspace-bottom-hide = 收起底部
+workspace-bottom-pages = 切换底部功能
+workspace-bottom-terminal = 终端
+workspace-bottom-git = Git 日志
+workspace-bottom-extract = 提取结果
+terminal-fixed-bottom = 终端固定在共享底部，切换功能页不会结束 shell
 workspace-open-folder-first = Open a folder first
 workspace-no-open-file = No file is open
 workspace-file-outside-folders = The current file isn’t in the open folders

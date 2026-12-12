@@ -11,6 +11,27 @@ use crate::layout::with_key;
 /// 返回终端面板标题行上 `hit` 处的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
     match hit {
+        HeaderHit::Bottom(hit) => {
+            use crate::app::workspace::bottom::Hit;
+            let rect = app
+                .terminal
+                .panels
+                .hits
+                .iter()
+                .find(|(_, found)| *found == hit)?
+                .0;
+            let label = match hit {
+                Hit::Page(page) => page.label().to_owned(),
+                Hit::Close(page) => t!("workspace-bottom-close", name = page.label()),
+                Hit::Pages => t!("workspace-bottom-pages").to_owned(),
+                Hit::Hide => t!("workspace-bottom-hide").to_owned(),
+                Hit::Maximize if app.terminal.primary.maximized => {
+                    t!("terminal-restore-panel").to_owned()
+                }
+                Hit::Maximize => t!("terminal-maximize-panel").to_owned(),
+            };
+            Some((rect, label))
+        }
         hit @ HeaderHit::New => {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, t!("terminal-new").to_owned()))
@@ -46,16 +67,6 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             };
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, label.to_owned()))
-        }
-        hit @ HeaderHit::Editor => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((
-                rect,
-                with_key(
-                    t!("terminal-move-to-editor"),
-                    Some(Action::MoveTerminalToEditor),
-                ),
-            ))
         }
         HeaderHit::Panel => Some((
             app.layout.terminal_return,

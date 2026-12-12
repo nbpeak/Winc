@@ -7,6 +7,7 @@
 mod engine;
 mod exclude;
 mod file;
+mod fold;
 pub mod host;
 mod lines;
 mod matcher;
@@ -20,6 +21,7 @@ pub use exclude::{DEFAULT_EXCLUDE, Rules, excluded, rules_for, set_exclude};
 pub use file::{
     BINARY_SNIFF, LARGE_FILE, LINE_CAP, OPEN_LIMIT, complete_prefix, looks_binary, visible_len,
 };
+pub use fold::fold_key;
 pub use lines::{LineMatch, for_each_line, search_lines};
 pub use matcher::*;
 pub use query::{Filter, GlobError, Query};

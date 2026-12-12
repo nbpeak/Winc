@@ -89,6 +89,7 @@ fn sample() -> State {
         )],
         sessions: vec![
             Session {
+                bottom: None,
                 folder: PathBuf::from("/a/项目"),
                 tabs: vec![
                     Tab::File(PathBuf::from("/a/项目/main.rs")),
@@ -199,6 +200,7 @@ fn sample() -> State {
                 }),
             },
             Session {
+                bottom: None,
                 folder: PathBuf::from("/b"),
                 tabs: vec![Tab::File(PathBuf::from("/b/x"))],
                 active: None,
@@ -795,6 +797,7 @@ fn sessions_are_kept_per_folder() {
 
     // 记录 `/b` 的现场：移到最前面，同目录的旧记录被替换，不重复。
     state.set_session(Session {
+        bottom: None,
         folder: PathBuf::from("/b"),
         tabs: vec![],
         active: None,
